@@ -44,7 +44,6 @@ $("#exp").onclick = () => {
 };
 $("#segnaVisti").onclick = () => { filtrati().forEach(d => { S[d.k] = {...(S[d.k] || {}), visto: true}; }); LS.set("as-stato", S); render(); toast("Segnati come visti"); };
 addEventListener("online", () => $("#off").hidden = true); addEventListener("offline", () => $("#off").hidden = false);
-$("#off").hidden = navigator.onLine;
 
 function initMap() {
   if (!window.L) { $("#map").innerHTML = '<p class="mut" style="padding:12px">Mappa non disponibile.</p>'; return; }
@@ -187,6 +186,8 @@ FILTRI.forEach(i => $("#" + i).addEventListener(i === "q" ? "input" : "change", 
 async function start() {
   initMap();
   let j;
+  // etichetta "offline": una richiesta leggera alla rete (il service worker non la intercetta)
+  fetch("dati.json?probe=" + Date.now(), {method: "HEAD", cache: "no-store"}).then(r => { $("#off").hidden = r.ok; }).catch(() => { $("#off").hidden = false; });
   try { j = await (await fetch("dati.json", {cache: "no-store"})).json(); }
   catch (e) { $("#agg").textContent = "dati non disponibili: apri l'app una volta con internet"; return; }
   D = j.lotti; AGG = j.agg;
