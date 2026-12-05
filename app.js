@@ -47,8 +47,9 @@ addEventListener("online", () => $("#off").hidden = true); addEventListener("off
 
 function initMap() {
   if (!window.L) { $("#map").innerHTML = '<p class="mut" style="padding:12px">Mappa non disponibile.</p>'; return; }
-  map = L.map("map", {preferCanvas: true}).setView([45.4, 9.6], 7);
+  map = L.map("map", {preferCanvas: true, attributionControl: false}).setView([45.4, 9.6], 7);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "&copy; OpenStreetMap"}).addTo(map);
+  L.control.attribution({prefix: false}).addTo(map);
   layer = L.layerGroup().addTo(map);
   map.on("dragstart zoomstart", () => { moved = true; });
 }
