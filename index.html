@@ -14,7 +14,8 @@
   <button id="menuBtn" class="ghost">Menu</button>
 </header>
 <div id="menu" class="menu" hidden>
-  <button id="exp">Esporta le mie decisioni (per l'Excel)</button>
+  <button id="exp">Salva backup delle mie scelte (anche per l'Excel)</button>
+  <label class="fileb">Ripristina da backup<input type="file" id="imp" accept="application/json,.json" hidden></label>
   <button id="resetFiltri">Azzera i filtri</button>
   <p class="sub" id="statoLocale"></p>
 </div>
@@ -39,6 +40,7 @@
   <label class="ck"><input type="checkbox" id="sl"> solo shortlist</label>
   <label class="ck"><input type="checkbox" id="omi"> solo con valore di mercato</label>
 </div>
+<div class="info" id="info"></div>
 <main id="vlotti"><div id="map"></div><div id="list"></div></main>
 <section id="scad" hidden>
   <p class="sub">Termini per le offerte nei prossimi 30 giorni: preferiti, sopralluoghi, offerte e shortlist.</p>

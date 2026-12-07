@@ -85,3 +85,6 @@ details summary{cursor:pointer;color:var(--mut)}.desc{color:var(--mut);font-size
 .toast button{min-height:32px;padding:3px 10px;background:var(--bg);color:var(--ink);border:0}
 @media (max-width:860px){main{grid-template-columns:1fr}#map{position:relative;top:auto;height:46vh}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.fileb{display:flex;align-items:center;justify-content:center;min-height:42px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+.info{padding:0 max(18px,env(safe-area-inset-right,0px)) 10px max(18px,env(safe-area-inset-left,0px));color:var(--mut);font-size:13.5px}.info:empty{display:none}
+.info button{min-height:30px;padding:2px 10px;margin-left:8px;font-size:13px;background:var(--wine);border-color:var(--wine)}

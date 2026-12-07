@@ -102,6 +102,7 @@ function card(d) {
   tg.push(`<span class="pill ${d.conc === "alta" ? "red" : ""}">concorrenza ${esc(d.conc || "n.d.")}</span>`);
   if (d.occ !== "n.d.") tg.push(`<span class="pill ${d.occ.startsWith("occ") ? "red" : ""}">${esc(d.occ)}</span>`);
   if (d.flag || d.probl.length) tg.push('<span class="pill red">da verificare</span>');
+  if (d.perizia) tg.push(`<span class="pill">perizia letta${d.leggi && d.leggi.length ? " · da rivedere" : ""}</span>`);
   const gg = d.gg == null ? "" : d.gg <= 14 ? `<span class="v red">${d.gg} gg</span>` : `<span class="v">${d.gg} gg</span>`;
   const b = (a, t, on, cls = "") => `<button data-a="${a}" class="${cls}${on ? " on" : ""}">${t}</button>`;
   return `<article class="c${e.visto ? " visto" : ""}${e.st === "scartato" ? " scart" : ""}" data-k="${esc(d.k)}">
@@ -125,6 +126,8 @@ function mailto(c, d) {
   const body = `Buongiorno ${c.nome || ""},\n\nsono interessato all'immobile in vendita in ${d.ind || ""}, ${d.com} (${d.prov}), procedura RGE ${d.rge || ""}, lotto ${d.lotto || ""} (annuncio PVP ${d.id}).\n\nPotrebbe gentilmente inviarmi:\n- foto aggiornate dell'immobile e delle parti comuni;\n- eventuali spese condominiali arretrate e straordinarie deliberate;\n- lo stato di occupazione e i tempi previsti per la liberazione;\n- le disponibilità per una visita.\n\nGrazie, cordiali saluti`;
   return `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(body)}`;
 }
+const leg = (x, k, fmt, male) => x ? `<div class="it ${male(x.v) ? "no" : "yes"}"${x.e ? ` title="${esc(x.e)}"` : ""}><div class="k">${esc(k)}</div><div class="v">${esc(fmt(x.v))}</div><div class="f">${esc(x.f)}</div></div>`
+  : `<div class="it na"><div class="k">${esc(k)}</div><div class="v">non indicato</div></div>`;
 function dettaglio(d) {
   const e = eff(d), o = d.omi, l = d.liq, I = d.imm;
   const mapsUrl = d.mapq ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(d.mapq) : d.lat != null ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}` : null;
@@ -148,6 +151,14 @@ function dettaglio(d) {
   ${d.probl.map(p => `<div class="prob"><b>${esc(p.n)}</b> <span class="sub">(${esc(p.f)})</span><br><i>“…${esc(p.e)}…”</i></div>`).join("")}
   ${d.flag ? `<div class="prob"><b>Dalla perizia, da verificare:</b> ${esc(d.flag)}</div>` : ""}
   <p class="sub">${d.perizia ? "Dati letti dalla descrizione PVP e dalla perizia (estrazione automatica, verifica sempre sul documento)." : "Dati letti solo dalla descrizione PVP: la perizia non è ancora stata scaricata."}</p></div>
+  <div class="sec"><h3>Documenti e conformità</h3>${d.perizia ? `<div class="grid">
+  ${leg(I.occupazione_perizia, "Occupazione (perizia)", v => v, v => v !== "libero")}${leg(I.conf_urbanistica, "Conformità urbanistica", v => v, v => v === "difforme")}
+  ${leg(I.conf_catastale, "Conformità catastale", v => v, v => v === "difforme")}${leg(I.costo_regolarizzazione, "Costo per regolarizzare", v => eur(v), () => true)}
+  ${leg(I.arretrati_condominio, "Spese condominiali arretrate", v => eur(v), () => true)}${leg(I.categoria, "Categoria catastale", v => v, () => false)}
+  ${leg(I.rendita, "Rendita catastale", v => eur(v), () => false)}</div>
+  ${I.abuso ? `<div class="prob"><b>Possibile abuso non sanabile</b> <span class="sub">(${esc(I.abuso.f)})</span><br><i>“…${esc(I.abuso.e)}…”</i></div>` : ""}
+  ${d.csan ? `<p class="sub">Nel costo totale: ${eur(d.csan)} per regolarizzare.</p>` : ""}` : '<p class="sub">Perizia non ancora letta: verrà letta in automatico in una delle prossime run.</p>'}
+  ${d.leggi && d.leggi.length ? `<div class="prob"><b>Da leggere a mano:</b> ${d.leggi.map(esc).join(" · ")}</div>` : (d.perizia ? '<p class="sub">Le regole hanno trovato tutto il necessario: nessuna lettura manuale richiesta.</p>' : "")}</div>
   <div class="sec"><h3>Tempo di rivendita</h3>${l ? `<div><b>${l.mesi_min}-${l.mesi_max} mesi</b> stimati · mercato <b>${esc(l.classe)}</b>${l.taglia ? " · comune di taglia " + esc(l.taglia) : ""}</div>
   <div class="bar"><i style="width:${Math.round(l.punteggio * 100)}%"></i></div><div class="sub">${l.motivi.map(esc).join(" · ")}</div>
   <div class="sub">Il flip è calcolato con ${d.mflip || 9} mesi di detenzione. Fonte: ${esc(l.fonte)}.</div>` : '<span class="sub">Dati di compravendita non disponibili per questo comune.</span>'}</div>
@@ -168,7 +179,15 @@ let io = null;
 function render() {
   LIST = ordina(filtrati()); SHOWN = 0;
   $("#list").innerHTML = LIST.length ? "" : `<p class="empty">Nessun lotto in questa vista${VIEW === "davedere" ? ": li hai visti tutti" : ""}.</p>`;
-  more(); counts(); drawMap();
+  more(); counts(); drawMap(); info();
+}
+function info() {   // quanti lotti si vedono e quali filtri li stanno nascondendo
+  const nomi = {q: "ricerca", reg: "regione", prov: "provincia", cmax: "costo max", pmin: "punteggio min", conc: "concorrenza",
+    liqf: "rivendita", sl: "solo shortlist", omi: "solo con valore di mercato"};
+  const att = Object.keys(nomi).filter(i => { const e = $("#" + i); return e.type === "checkbox" ? e.checked : e.value; }).map(i => nomi[i]);
+  if (VIEW === "scad") { $("#info").innerHTML = ""; return; }
+  $("#info").innerHTML = `${LIST.length} lotti in questa vista` + (att.length ? ` · filtri attivi: ${att.join(", ")} <button id="azz">Azzera</button>` : "");
+  const b = $("#azz"); if (b) b.onclick = () => $("#resetFiltri").click();
 }
 function more() {
   const pezzo = LIST.slice(SHOWN, SHOWN + PAGE); SHOWN += pezzo.length;
@@ -246,16 +265,29 @@ $("#menuBtn").onclick = () => { $("#menu").hidden = !$("#menu").hidden; const v 
   $("#statoLocale").textContent = `Su questo dispositivo: ${v.filter(x => x.fav).length} preferiti, ${v.filter(x => x.visto).length} visti, ${v.filter(x => x.st === "scartato").length} scartati, ${v.filter(x => x.note).length} note.`; };
 $("#exp").onclick = () => {
   const lotti = {};
-  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note)) lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", ts: l.ts}; }
+  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto)) lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ts: l.ts}; }
   const a = document.createElement("a"), o = new Date();
   a.href = URL.createObjectURL(new Blob([JSON.stringify({versione: 1, esportato: o.toISOString(), lotti}, null, 1)], {type: "application/json"}));
   a.download = `decisioni_tablet_${o.getFullYear()}-${String(o.getMonth() + 1).padStart(2, "0")}-${String(o.getDate()).padStart(2, "0")}.json`;
   document.body.append(a); a.click(); a.remove();
   toast(`${Object.keys(lotti).length} lotti esportati: copia il file nella cartella AsteScout del PC`);
 };
+$("#imp").onchange = async ev => {   // ripristina un backup (file esportato da questo o da un altro dispositivo)
+  try {
+    const j = JSON.parse(await ev.target.files[0].text()); let n = 0;
+    for (const [k, l] of Object.entries(j.lotti || {})) {
+      const cur = S[k] || {};
+      if (cur.ts && l.ts && cur.ts > l.ts) continue;   // vince la modifica piu' recente
+      S[k] = {...cur, fav: !!l.fav, st: l.stato || undefined, note: l.note || cur.note, visto: l.visto || cur.visto, ts: l.ts || cur.ts}; n++;
+    }
+    LS.set("as-stato", S); render(); toast(`${n} lotti ripristinati dal backup`);
+  } catch (e) { toast("File di backup non valido"); }
+  ev.target.value = "";
+};
 addEventListener("online", () => $("#off").hidden = true); addEventListener("offline", () => $("#off").hidden = false);
 
 async function start() {
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}   // chiede ad Android di non cancellare i dati locali
   initMap();
   fetch("dati.json?probe=" + Date.now(), {method: "HEAD", cache: "no-store"}).then(r => { $("#off").hidden = r.ok; }).catch(() => { $("#off").hidden = false; });
   let j;
