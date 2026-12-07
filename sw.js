@@ -1,7 +1,7 @@
 // Chef Moha service worker: app offline, dati aggiornati appena c'e' rete, tile della mappa gia' viste salvate.
-const V = "as-app-dca715c77c", TILES = "as-tiles", MAX_TILES = 2500;   // ~50 MB
+const V = "as-app-cd9256cde0", TILES = "as-tiles", MAX_TILES = 2500;   // ~50 MB
 const SHELL = ["./", "index.html", "app.js", "app.css", "leaflet.js", "leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== TILES).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 async function trim() {
   const c = await caches.open(TILES), ks = await c.keys();
@@ -20,6 +20,7 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (u.origin !== location.origin) return;
+  if (u.pathname.endsWith("sw.js")) return;
   if (u.pathname.endsWith("dati.json")) {   // prima la rete, poi la copia salvata
     e.respondWith(fetch(e.request, { cache: "no-store" }).then(r => { const k = r.clone(); caches.open(V).then(c => c.put("dati.json", k)); return r; })
       .catch(() => caches.match("dati.json")));
