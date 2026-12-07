@@ -1,47 +1,47 @@
 <!doctype html>
 <html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1f5fbf">
+<meta name="theme-color" content="#0E0E10">
 <title>Chef Moha</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="leaflet.css">
 <link rel="stylesheet" href="app.css">
 </head><body>
-<header>
-  <h1>Chef Moha</h1>
-  <span class="mut" id="agg">caricamento…</span>
-  <span class="mut" id="cnt"></span>
-  <span id="off" class="chip warn" hidden>offline</span>
-  <button id="menuBtn" class="ghost" aria-haspopup="true">Menu</button>
+<header class="top">
+  <div class="brand"><h1>Chef Moha</h1><span class="sub" id="agg">caricamento…</span><span id="off" class="pill warn" hidden>offline</span></div>
+  <div class="counts" id="counts"></div>
+  <button id="menuBtn" class="ghost">Menu</button>
 </header>
-<div id="menu" hidden>
+<div id="menu" class="menu" hidden>
   <button id="exp">Esporta le mie decisioni (per l'Excel)</button>
-  <button id="theme">Cambia tema chiaro/scuro</button>
-  <button id="segnaVisti">Segna tutti i lotti in lista come visti</button>
-  <p class="mut" id="statoLocale"></p>
+  <button id="resetFiltri">Azzera i filtri</button>
+  <p class="sub" id="statoLocale"></p>
 </div>
-<nav><button class="on" data-v="lotti">Lotti e mappa</button><button data-v="scad">Scadenze</button></nav>
-<div class="f" id="filtri">
-  <input type="search" id="q" placeholder="Cerca comune, indirizzo, ID, note">
+<nav class="views" id="views">
+  <button data-v="davedere" class="on">Da vedere</button>
+  <button data-v="nuovi">Nuovi</button>
+  <button data-v="preferiti">⭐ Preferiti</button>
+  <button data-v="visti">✓✓ Visti</button>
+  <button data-v="scartati">Scartati</button>
+  <button data-v="tutti">Tutti</button>
+  <button data-v="scad" class="right">Scadenze</button>
+</nav>
+<div class="filters" id="filtri">
+  <input type="search" id="q" placeholder="Cerca comune, via, ID, note…" autocomplete="off">
   <select id="reg"><option value="">Tutte le regioni</option></select>
   <select id="prov"><option value="">Tutte le province</option></select>
-  <label>costo max <input type="number" id="cmax" step="5000" inputmode="numeric" placeholder="€"></label>
-  <label>punteggio min <input type="number" id="pmin" min="0" max="100" inputmode="numeric" placeholder="0"></label>
+  <label>Costo max <input type="number" id="cmax" step="5000" inputmode="numeric" placeholder="€"></label>
+  <label>Punteggio min <input type="number" id="pmin" min="0" max="100" inputmode="numeric" placeholder="0"></label>
   <select id="conc"><option value="">Concorrenza: tutte</option><option>bassa</option><option>media</option><option>alta</option></select>
-  <select id="ord"><option value="p">Ordina: punteggio</option><option value="sconto">sconto sul mercato</option><option value="costo">costo più basso</option><option value="gg">scadenza più vicina</option><option value="marg">margine flip</option><option value="rend">rendimento affitto</option></select>
-  <div class="tg">
-    <label><input type="checkbox" id="fFav"> solo ⭐ preferiti</label>
-    <label><input type="checkbox" id="fNew"> solo nuovi dall'ultima visita</label>
-    <label><input type="checkbox" id="fNoVisti"> nascondi già visti</label>
-    <label><input type="checkbox" id="fScart"> mostra scartati</label>
-    <label><input type="checkbox" id="sl"> solo shortlist</label>
-    <label><input type="checkbox" id="omi"> solo con valore OMI</label>
-  </div>
+  <select id="liqf"><option value="">Rivendita: tutte</option><option value="1">fino a 6 mesi</option><option value="2">fino a 9 mesi</option><option value="3">fino a 12 mesi</option></select>
+  <select id="ord"><option value="p">Ordina: punteggio</option><option value="sconto">sconto sul mercato</option><option value="costo">costo più basso</option><option value="gg">scadenza più vicina</option><option value="marg">margine flip</option><option value="rend">rendimento affitto</option><option value="liq">rivendita più rapida</option></select>
+  <label class="ck"><input type="checkbox" id="sl"> solo shortlist</label>
+  <label class="ck"><input type="checkbox" id="omi"> solo con valore di mercato</label>
 </div>
 <main id="vlotti"><div id="map"></div><div id="list"></div></main>
 <section id="scad" hidden>
-  <p class="mut">Termini per le offerte nei prossimi 30 giorni: preferiti, lotti in sopralluogo/offerta e shortlist.</p>
+  <p class="sub">Termini per le offerte nei prossimi 30 giorni: preferiti, sopralluoghi, offerte e shortlist.</p>
   <div class="scroll"><table><thead><tr><th>Giorni</th><th>Termine offerte</th><th>Comune</th><th>Offerta min.</th><th>Stato</th></tr></thead><tbody id="scadb"></tbody></table></div>
 </section>
 <script src="leaflet.js"></script>
