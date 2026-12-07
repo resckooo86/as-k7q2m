@@ -45,8 +45,9 @@ const colore = p => p >= 70 ? "#D00000" : p >= 55 ? "#b0303b" : p >= 40 ? "#7c4a
 function initMap() {
   if (!window.L) { $("#map").innerHTML = '<p class="empty">Mappa non disponibile.</p>'; return; }
   map = L.map("map", {preferCanvas: true, renderer: L.canvas({tolerance: 12}), attributionControl: false, zoomSnap: .5}).setView([45.4, 9.6], 7);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {maxZoom: 19, subdomains: "abcd"}).addTo(map);
-  L.control.attribution({prefix: false}).addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>').addTo(map);
+  // Mappa OpenStreetMap (gratuita, senza chiave), resa scura via CSS per il tema.
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, className: "scura"}).addTo(map);
+  L.control.attribution({prefix: false}).addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>').addTo(map);
   layer = L.layerGroup().addTo(map);
 }
 function stile(d) {
@@ -273,6 +274,10 @@ async function start() {
   vista(LS.get("as-vista", "davedere") === "scad" ? "davedere" : LS.get("as-vista", "davedere"));
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {   // quando arriva una versione nuova dell'app, ricarica una volta da sola
+  const primo = !navigator.serviceWorker.controller; let ric = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!primo && !ric) { ric = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 start();
 }
