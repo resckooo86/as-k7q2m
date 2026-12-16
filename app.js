@@ -106,9 +106,10 @@ function drawMap() {
 const val = id => $("#" + id).value;
 function filtrati() {
   const q = val("q").trim().toLowerCase(), r = val("reg"), pv = val("prov"), cm = +val("cmax") || 0, pm = +val("pmin") || 0,
-    co = val("conc"), lq = +val("liqf") || 0, sl = $("#sl").checked, om = $("#omi").checked, maxM = [0, 6, 9, 12][lq], lc = val("locf");
+    co = val("conc"), lq = +val("liqf") || 0, sl = $("#sl").checked, om = $("#omi").checked, maxM = [0, 6, 9, 12][lq], lc = val("locf"), rd = val("roundf");
   return D.filter(d => { const v = V(d); return inView(d, VIEW) && (!r || d.reg === r) && (!pv || d.prov === pv) && (!cm || (v.costo != null && v.costo <= cm))
     && (v.p || 0) >= pm && (!co || d.conc === co) && (!sl || d.sl) && (!om || d.val === "OMI")
+    && (!rd || (rd === "r" ? (d.nprec || 0) >= 1 : rd === "4" ? (d.nprec || 0) >= 3 : (d.nprec || 0) + 1 === +rd))
     && (!lc || (d.loc && (lc === "vac" ? d.loc.tipi.length : d.loc.tipi.includes(lc))))
     && (!maxM || (d.liq && d.liq.mesi_max <= maxM))
     && (!q || (d._t || (d._t = [d.com, d.ind, d.id, d.note, d.prov, d.reg].join(" ").toLowerCase())).includes(q) || (eff(d).note || "").toLowerCase().includes(q)); });
@@ -126,6 +127,7 @@ function card(d0) {
   if (e.fav) tg.push('<span class="pill fav">⭐ preferito</span>');
   if (e.st) tg.push(`<span class="pill ${e.st === "scartato" ? "red" : "fav"}">${esc(e.st)}</span>`);
   if (d.sl) tg.push('<span class="pill">shortlist</span>');
+  tg.push(`<span class="pill${(d.nprec || 0) >= 1 ? " loc" : ""}">${(d.nprec || 0) + 1}ª asta${d.rib > 0.05 ? " · −" + Math.round(d.rib * 100) + "%" : ""}</span>`);
   if (d.loc) d.loc.tipi.forEach(t => tg.push(`<span class="pill loc">${LOCN[t]}</span>`));
   if (d.sfOn) tg.push(`<span class="pill fav">stato tuo: ${esc(d.lav)}</span>`);
   if (d.nf) tg.push(`<span class="pill">📷 ${d.nf}</span>`);
@@ -228,6 +230,9 @@ function dettaglio(d0) {
   <div class="bar"><i style="width:${Math.round(l.punteggio * 100)}%"></i></div><div class="sub">${(l.motivi || []).map(esc).join(" · ")}</div>
   <div class="sub">Il flip è calcolato con ${d.mflip || 9} mesi di detenzione. Fonte: ${esc(l.fonte)}.</div>` : '<span class="sub">Dati di compravendita non disponibili per questo comune.</span>'}</div>
   <div class="sec"><h3>Mercato di zona (OMI)</h3>${o && o.min ? `<table class="kv">${tr("Vendita", `${num(o.min)}-${num(o.max)} €/mq`)}${o.lmin ? tr("Affitto", `${o.lmin}-${o.lmax} €/mq al mese`) : ""}
+  ${o.omin ? tr("Vendita, stato ottimo", `${num(o.omin)}-${num(o.omax)} €/mq`) : ""}
+  ${d.epost ? tr("Usato per il valore dopo i lavori", `${num(d.epost)} €/mq · ${esc(d.fpost || "")}`) : ""}
+  ${d.eperito ? tr("Stima del perito", `${num(d.eperito)} €/mq`) : ""}
   ${tr("Zona", `${esc(o.zona || "media del comune")} · ${esc(o.tip || "")}`)}${tr("Fonte", `OMI ${esc(o.sem || "")}, ${o.prec === "zona" ? "zona esatta" : "media comunale"}`)}</table>` : '<span class="sub">Quotazioni OMI non disponibili per questo comune.</span>'}</div>
   <div class="sec"><h3>L'asta</h3><table class="kv">${tr("Data asta", esc(dt(d.asta)))}${tr("Termine offerte", esc(dt(d.term)))}${tr("Prezzo base", eur(d.pb))}${tr("Offerta minima", eur(d.om))}
   ${tr("Aste precedenti", (d.nprec ?? 0) + " · ribasso " + pct(d.rib))}${tr("Concorrenza attesa", esc(d.conc || "n.d."))}${tr("Procedura", `${esc(d.trib || "")} · RGE ${esc(d.rge || "")} · lotto ${esc(d.lotto || "")}`)}</table>
@@ -248,7 +253,7 @@ function render() {
 }
 function info() {   // quanti lotti si vedono e quali filtri li stanno nascondendo
   const nomi = {q: "ricerca", reg: "regione", prov: "provincia", cmax: "costo max", pmin: "punteggio min", conc: "concorrenza",
-    liqf: "rivendita", locf: "località", sl: "solo shortlist", omi: "solo con valore di mercato"};
+    liqf: "rivendita", locf: "località", roundf: "numero d'asta", sl: "solo shortlist", omi: "solo con valore di mercato"};
   const att = Object.keys(nomi).filter(i => { const e = $("#" + i); return e.type === "checkbox" ? e.checked : e.value; }).map(i => nomi[i]);
   if (VIEW === "scad") { $("#info").innerHTML = ""; return; }
   $("#info").innerHTML = `${LIST.length} lotti in questa vista` + (att.length ? ` · filtri attivi: ${att.join(", ")} <button id="azz">Azzera</button>` : "");
@@ -340,7 +345,7 @@ function vista(v) {
 document.querySelectorAll("#views button").forEach(b => b.onclick = () => vista(b.dataset.v));
 function fillProv() { const r = val("reg"), s = $("#prov"), cur = s.value; s.length = 1;
   [...new Set(D.filter(d => !r || d.reg === r).map(d => d.prov).filter(Boolean))].sort().forEach(p => s.add(new Option(p, p))); s.value = cur; }
-const FILTRI = ["q", "reg", "prov", "cmax", "pmin", "conc", "locf", "liqf", "ord", "sl", "omi"];
+const FILTRI = ["q", "reg", "prov", "cmax", "pmin", "conc", "locf", "roundf", "liqf", "ord", "sl", "omi"];
 let tmr = null;
 FILTRI.forEach(i => $("#" + i).addEventListener(i === "q" || i === "cmax" || i === "pmin" ? "input" : "change", () => {
   clearTimeout(tmr);
