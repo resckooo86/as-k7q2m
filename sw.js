@@ -1,5 +1,5 @@
 // Chef Moha service worker: app offline, dati aggiornati appena c'e' rete, tile della mappa gia' viste salvate.
-const V = "as-app-e222bbc027", TILES = "as-tiles", MAX_TILES = 2500;   // ~50 MB
+const V = "as-app-385ad29f2c", TILES = "as-tiles", MAX_TILES = 1200;   // ~25 MB
 const SHELL = ["./", "index.html", "app.js", "app.css", "leaflet.js", "leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== TILES).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -21,9 +21,10 @@ self.addEventListener("fetch", e => {
   }
   if (u.origin !== location.origin) return;
   if (u.pathname.endsWith("sw.js")) return;
-  if (u.pathname.endsWith("dati.json")) {   // prima la rete, poi la copia salvata
-    e.respondWith(fetch(e.request, { cache: "no-store" }).then(r => { const k = r.clone(); caches.open(V).then(c => c.put("dati.json", k)); return r; })
-      .catch(() => caches.match("dati.json")));
+  if (u.pathname.endsWith("dati.json") || u.pathname.includes("/det/")) {   // dati: prima la rete, poi la copia salvata
+    const key = u.pathname.endsWith("dati.json") ? "dati.json" : "det/" + u.pathname.split("/det/")[1];
+    e.respondWith(fetch(e.request, { cache: "no-store" }).then(r => { if (r.ok) { const k = r.clone(); caches.open(V).then(c => c.put(key, k)); } return r; })
+      .catch(() => caches.match(key)));
     return;
   }
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(h => h || fetch(e.request).then(r => { const k = r.clone(); caches.open(V).then(c => c.put(e.request, k)); return r; })));

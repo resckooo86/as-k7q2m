@@ -13,6 +13,26 @@ const LS = {
 let S = LS.get("as-stato", {});        // {lotto_key: {fav, st, note, visto, ts}}
 let D = [], BYK = {}, AGG = "", NEW = new Set(), VIEW = "davedere", LIST = [], SHOWN = 0, map = null, layer = null, markers = {}, fitNext = true;
 const PAGE = 30;
+const LIV = ["pessimo", "da ristrutturare", "da sistemare", "discreto", "buono", "ottimo"];
+const VK = ["p", "costo", "clav", "sconto", "marg", "roi", "rend", "pmf", "pma", "strat"];
+// numeri del lotto con lo stato che hai scelto guardando le foto (se l'hai scelto): varianti calcolate dalla run
+function V(d) {
+  const sf = (S[d.k] || {}).sf ?? d.sfu ?? "";
+  if (!sf || !d.sv || !d.sv[sf]) return d;
+  if (d._vk !== sf) { d._v = {...d}; VK.forEach((k, i) => d._v[k] = d.sv[sf][i]); d._v.lav = sf; d._v.sfOn = true; d._vk = sf; }
+  return d._v;
+}
+const TEMI = [["rosso", "Nero e rosso (attuale)", ["#0E0E10", "#D00000", "#F3F3F4"]], ["carta", "Carta e inchiostro", ["#f5f1e8", "#1f3a5f", "#1d2430"]],
+  ["notte", "Notte e ambra", ["#0b1220", "#f0a500", "#eef2fa"]], ["salvia", "Salvia e terracotta", ["#eef1ea", "#c0603a", "#4f6b4a"]],
+  ["grafite", "Grafite e oro", ["#17181b", "#c9a45c", "#f1efe9"]], ["laguna", "Laguna", ["#f2f7f8", "#0f6e7a", "#14262b"]]];
+let DET = {}, NB = 40;
+async function det(d) {   // scheda completa: caricata solo quando serve (det/NN.json)
+  const b = d.id % NB;
+  if (!DET[b]) DET[b] = fetch(`det/${b}.json`).then(r => r.json()).catch(() => { delete DET[b]; return {}; });
+  const x = (await DET[b])[d.k];
+  if (x && !d._det) { Object.assign(d, x); d._det = true; d._vk = null; }
+  return d;
+}
 
 function toast(t, undo) {
   document.querySelectorAll(".toast").forEach(e => e.remove());
@@ -41,25 +61,30 @@ function counts() {
 }
 
 // ---------- mappa ----------
-const colore = p => p >= 70 ? "#D00000" : p >= 55 ? "#b0303b" : p >= 40 ? "#7c4a50" : "#5c5c64";
+let PAL = ["#5c5c64", "#7c4a50", "#b0303b", "#D00000"], LINEA = "#0E0E10", INK = "#F3F3F4";
+function leggiTema() { const cs = getComputedStyle(document.documentElement), g = v => cs.getPropertyValue(v).trim();
+  PAL = [g("--s1"), g("--s2"), g("--s3"), g("--s4")]; LINEA = g("--bg"); INK = g("--ink"); }
+const colore = p => p >= 70 ? PAL[3] : p >= 55 ? PAL[2] : p >= 40 ? PAL[1] : PAL[0];
 function initMap() {
   if (!window.L) { $("#map").innerHTML = '<p class="empty">Mappa non disponibile.</p>'; return; }
-  map = L.map("map", {preferCanvas: true, renderer: L.canvas({tolerance: 12}), attributionControl: false, zoomSnap: .5}).setView([45.4, 9.6], 7);
-  // Mappa OpenStreetMap (gratuita, senza chiave), resa scura via CSS per il tema.
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, className: "scura"}).addTo(map);
+  map = L.map("map", {preferCanvas: true, renderer: L.canvas({tolerance: 10}), attributionControl: false, zoomSnap: .5}).setView([45.4, 9.6], 7);
+  // Mappa OpenStreetMap (gratuita, senza chiave); il colore lo da' il tema (un solo filtro su tutto il livello, non tessera per tessera).
+  // keepBuffer basso e niente aggiornamenti durante lo zoom: molta meno memoria sul tablet.
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, keepBuffer: 1, updateWhenZooming: false, updateWhenIdle: true}).addTo(map);
   L.control.attribution({prefix: false}).addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>').addTo(map);
   layer = L.layerGroup().addTo(map);
 }
 function stile(d) {
-  const e = eff(d), c = e.st === "scartato" ? "#5c5c64" : colore(d.p || 0);
-  return {radius: e.fav ? 12 : d.sl ? 10 : 8, color: e.fav ? "#F3F3F4" : "#0E0E10", weight: e.fav ? 3 : 1.5, fillColor: c, fillOpacity: e.visto ? .45 : .92};
+  const e = eff(d), c = e.st === "scartato" ? PAL[0] : colore(V(d).p || 0), sel = d.k === SEL;
+  return {radius: sel ? 14 : e.fav ? 12 : d.sl ? 10 : 8, color: sel || e.fav ? INK : LINEA, weight: sel ? 4 : e.fav ? 3 : 1.5, fillColor: c, fillOpacity: e.visto ? .45 : .92};
 }
 function marker(d) {
   let m = markers[d.k];
   if (!m) {
     m = L.circleMarker([d.lat, d.lon], stile(d));
-    m.bindTooltip(() => `<b>${esc(d.com)}</b> · ${d.p ?? ""} pt<br>${eur(d.costo)} · sconto ${pct(d.sconto)}`, {direction: "top", offset: [0, -8]});
-    m.on("click", () => apri(d.k, true));
+    m.bindTooltip(() => { const v = V(d); return `<b>${esc(d.com)}</b> · ${v.p ?? ""} pt<br>${eur(v.costo)} · sconto ${pct(v.sconto)}`; }, {direction: "top", offset: [0, -8]});
+    m.on("click", ev => { L.DomEvent.stop(ev); apri(d.k, true); });
+    m._k = d.k;
     markers[d.k] = m;
   } else m.setStyle(stile(d));
   return m;
@@ -68,7 +93,7 @@ function drawMap() {
   if (!layer) return;
   const keep = new Set(), pts = [];
   for (const d of LIST) { if (d.lat == null) continue; keep.add(d.k); const m = marker(d); if (!layer.hasLayer(m)) layer.addLayer(m); pts.push([d.lat, d.lon]); }
-  layer.eachLayer(m => { const k = Object.keys(markers).find(x => markers[x] === m); if (!keep.has(k)) layer.removeLayer(m); });
+  layer.eachLayer(m => { if (!keep.has(m._k)) layer.removeLayer(m); });
   if (fitNext && pts.length) {
     const q = (v, f) => { v = v.slice().sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(f * (v.length - 1)))]; };
     const la = pts.map(p => p[0]), lo = pts.map(p => p[1]), t = pts.length > 20 ? .02 : 0;
@@ -81,31 +106,37 @@ function drawMap() {
 const val = id => $("#" + id).value;
 function filtrati() {
   const q = val("q").trim().toLowerCase(), r = val("reg"), pv = val("prov"), cm = +val("cmax") || 0, pm = +val("pmin") || 0,
-    co = val("conc"), lq = +val("liqf") || 0, sl = $("#sl").checked, om = $("#omi").checked, maxM = [0, 6, 9, 12][lq];
-  return D.filter(d => inView(d, VIEW) && (!r || d.reg === r) && (!pv || d.prov === pv) && (!cm || (d.costo != null && d.costo <= cm))
-    && (d.p || 0) >= pm && (!co || d.conc === co) && (!sl || d.sl) && (!om || d.val === "OMI")
+    co = val("conc"), lq = +val("liqf") || 0, sl = $("#sl").checked, om = $("#omi").checked, maxM = [0, 6, 9, 12][lq], lc = val("locf");
+  return D.filter(d => { const v = V(d); return inView(d, VIEW) && (!r || d.reg === r) && (!pv || d.prov === pv) && (!cm || (v.costo != null && v.costo <= cm))
+    && (v.p || 0) >= pm && (!co || d.conc === co) && (!sl || d.sl) && (!om || d.val === "OMI")
+    && (!lc || (d.loc && (lc === "vac" ? d.loc.tipi.length : d.loc.tipi.includes(lc))))
     && (!maxM || (d.liq && d.liq.mesi_max <= maxM))
-    && (!q || (d._t || (d._t = [d.com, d.ind, d.id, d.note, d.prov, d.reg].join(" ").toLowerCase())).includes(q) || (eff(d).note || "").toLowerCase().includes(q)));
+    && (!q || (d._t || (d._t = [d.com, d.ind, d.id, d.note, d.prov, d.reg].join(" ").toLowerCase())).includes(q) || (eff(d).note || "").toLowerCase().includes(q)); });
 }
 function ordina(a) {
-  const k = {p: d => -(d.p || 0), sconto: d => -(d.sconto ?? -9), costo: d => d.costo ?? 1e12, gg: d => d.gg ?? 1e9,
+  const f = {p: d => -(d.p || 0), sconto: d => -(d.sconto ?? -9), costo: d => d.costo ?? 1e12, gg: d => d.gg ?? 1e9,
     marg: d => -(d.marg ?? -1e12), rend: d => -(d.rend ?? -9), liq: d => d.liq ? d.liq.mesi_max : 99}[val("ord")];
+  const k = d => f(V(d));
   return a.sort((x, y) => k(x) - k(y));
 }
-function card(d) {
-  const e = eff(d), sc = (d.p || 0) >= 70 ? "s3" : (d.p || 0) >= 55 ? "s2" : "s1", tg = [];
+const LOCN = {mare: "🏖 mare", lago: "⛵ lago", montagna: "⛰ montagna"};
+function card(d0) {
+  const d = V(d0), e = eff(d0), sc = (d.p || 0) >= 70 ? "s3" : (d.p || 0) >= 55 ? "s2" : "s1", tg = [];
   if (NEW.has(d.k)) tg.push('<span class="pill new">nuovo</span>');
   if (e.fav) tg.push('<span class="pill fav">⭐ preferito</span>');
   if (e.st) tg.push(`<span class="pill ${e.st === "scartato" ? "red" : "fav"}">${esc(e.st)}</span>`);
   if (d.sl) tg.push('<span class="pill">shortlist</span>');
+  if (d.loc) d.loc.tipi.forEach(t => tg.push(`<span class="pill loc">${LOCN[t]}</span>`));
+  if (d.sfOn) tg.push(`<span class="pill fav">stato tuo: ${esc(d.lav)}</span>`);
+  if (d.nf) tg.push(`<span class="pill">📷 ${d.nf}</span>`);
   if (d.liq) tg.push(`<span class="pill ${["poco liquido", "illiquido"].includes(d.liq.classe) ? "red" : ""}">rivendita ${d.liq.mesi_min}-${d.liq.mesi_max} mesi</span>`);
   tg.push(`<span class="pill ${d.conc === "alta" ? "red" : ""}">concorrenza ${esc(d.conc || "n.d.")}</span>`);
   if (d.occ !== "n.d.") tg.push(`<span class="pill ${d.occ.startsWith("occ") ? "red" : ""}">${esc(d.occ)}</span>`);
-  if (d.flag || d.probl.length) tg.push('<span class="pill red">da verificare</span>');
-  if (d.perizia) tg.push(`<span class="pill">perizia letta${d.leggi && d.leggi.length ? " · da rivedere" : ""}</span>`);
+  if (d.dv) tg.push('<span class="pill red">da verificare</span>');
+  if (d.perizia) tg.push(`<span class="pill">perizia letta${d.nl ? " · da rivedere" : ""}</span>`);
   const gg = d.gg == null ? "" : d.gg <= 14 ? `<span class="v red">${d.gg} gg</span>` : `<span class="v">${d.gg} gg</span>`;
   const b = (a, t, on, cls = "") => `<button data-a="${a}" class="${cls}${on ? " on" : ""}">${t}</button>`;
-  return `<article class="c${e.visto ? " visto" : ""}${e.st === "scartato" ? " scart" : ""}" data-k="${esc(d.k)}">
+  return `<article class="c${e.visto ? " visto" : ""}${e.st === "scartato" ? " scart" : ""}${d.k === SEL ? " sel" : ""}" data-k="${esc(d.k)}">
   <div class="hd"><div class="score ${sc}">${d.p ?? ""}</div><div class="tt"><div class="t">${e.fav ? "⭐ " : ""}${esc(d.com)} <span class="sub">(${esc(d.prov)})</span></div>
   <div class="addr">${esc(d.ind || "indirizzo non indicato")}${d.mq ? " · " + d.mq + " mq" : ""}</div></div></div>
   <div class="nums"><div><span class="k">Offerta minima</span><span class="v">${eur(d.om)}</span></div><div><span class="k">Costo totale stimato</span><span class="v">${eur(d.costo)}</span></div>
@@ -128,19 +159,40 @@ function mailto(c, d) {
 }
 const leg = (x, k, fmt, male) => x ? `<div class="it ${male(x.v) ? "no" : "yes"}"${x.e ? ` title="${esc(x.e)}"` : ""}><div class="k">${esc(k)}</div><div class="v">${esc(fmt(x.v))}</div><div class="f">${esc(x.f)}</div></div>`
   : `<div class="it na"><div class="k">${esc(k)}</div><div class="v">non indicato</div></div>`;
-function dettaglio(d) {
-  const e = eff(d), o = d.omi, l = d.liq, I = d.imm;
+function fotoSec(d) {
+  const f = d.foto || [];
+  if (!f.length) return '<div class="sec"><h3>Foto</h3><span class="sub">Nessuna foto sul PVP: chiedile al delegato (pulsante qui sotto).</span></div>';
+  return `<div class="sec"><h3>Foto (${f.length})</h3><div class="gal">${f.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="${esc(u)}" alt="foto ${i + 1}" onerror="this.parentNode.textContent='foto ${i + 1} ↗'"></a>`).join("")}</div>
+  <p class="nota">Tocca una foto per ingrandirla. Se non si vedono, aprile dall'annuncio PVP.</p></div>`;
+}
+function statoSec(d0) {
+  const d = V(d0), I = d0.imm || {}, sf = (S[d0.k] || {}).sf ?? d0.sfu ?? "", st = I.stato;
+  const b = LIV.map(l => `<button data-a="sf" data-l="${l}" class="${sf === l ? "on" : ""}">${l}</button>`).join("");
+  return `<div class="sec"><h3>Stato dell'immobile e lavori</h3>
+  <div>${st ? `Dalla perizia: <b>${esc(st.v)}</b> <span class="sub">(${esc(st.f)})</span>` : '<span class="sub">Stato non trovato nei documenti.</span>'}</div>
+  ${st && st.prove && st.prove.length ? `<ul class="prove">${st.prove.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+  <div style="margin-top:8px">Lavori stimati: <b>${eur(d.clav)}</b> <span class="sub">(${d.sfOn ? "con lo stato scelto da te" : esc(d0.lavw || d0.lav || "")}${d0.lavmq != null && !d.sfOn ? ", " + d0.lavmq + " €/mq + 20% imprevisti" : ""})</span></div>
+  ${d0.sv ? `<p class="nota">Hai visto le foto? Scegli tu lo stato: costi, margine e punteggio si ricalcolano subito.</p><div class="statof">${b}${sf ? '<button data-a="sf" data-l="">automatico</button>' : ""}</div>` : '<p class="nota">Senza superficie o valori OMI il calcolo dei lavori non è possibile.</p>'}</div>`;
+}
+function locSec(d) {
+  const l = d.loc; if (!l) return "";
+  const t = l.tipi.length ? l.tipi.map(x => LOCN[x]).join(" · ") : "nessuna (né mare, né lago, né montagna)";
+  return `<div class="sec"><h3>Località</h3><div><b>${t}</b></div><div class="sub">Quota del centro del comune: ${l.alt ?? "n.d."} m · costa a ${l.mare_km ?? "n.d."} km · ${esc(l.lago || "lago")} a ${l.lago_km ?? "n.d."} km${d.geo === "indirizzo" || d.geo === "pvp" ? "" : " (distanze dal centro del comune)"}</div></div>`;
+}
+function dettaglio(d0) {
+  const d = V(d0), e = eff(d0), o = d.omi, l = d.liq, I = d.imm || {};
   const mapsUrl = d.mapq ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(d.mapq) : d.lat != null ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}` : null;
   const sv = d.lat != null ? `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lon}` : null;
   const tr = (k, v, big) => `<tr${big ? ' class="big"' : ""}><td>${k}</td><td>${v}</td></tr>`;
   return `<div class="det">
   <div class="sec"><h3>Pro e contro</h3>${procontro(d)}</div>
+  ${fotoSec(d)}${statoSec(d0)}
   <div class="sec"><h3>I numeri</h3><table class="kv">${tr("Aggiudicazione attesa", eur(d.agg))}${tr("Valore attuale (OMI min.)", eur(d.vatt))}${tr("Valore dopo i lavori", eur(d.vpost))}
-  ${tr("Stima del perito", eur(d.stima))}${tr("Lavori (" + esc(d.lav || "n.d.") + ")", eur(d.clav))}${tr("Margine flip", eur(d.marg) + " · ROI " + pct(d.roi))}
+  ${tr("Stima del perito", eur(d.stima))}${tr("Lavori (" + esc(d.lav || "n.d.") + ")", eur(d.clav))}${tr("Costo totale stimato", eur(d.costo), 1)}${tr("Margine flip", eur(d.marg) + " · ROI " + pct(d.roi))}
   ${tr("Rendimento netto affitto", pct(d.rend))}${tr("Prezzo massimo d'offerta, flip", eur(d.pmf), 1)}${tr("Prezzo massimo d'offerta, affitto", eur(d.pma), 1)}
   ${tr("Strategia consigliata", esc(d.strat || "n.d."))}</table>${d.val !== "OMI" ? '<p class="sub">Superficie non trovata: i valori di mercato non si possono calcolare. Il prezzo al metro di zona è qui sotto; la superficie è nella perizia.</p>' : ""}</div>
   <div class="sec"><h3>L'immobile</h3><div class="grid">
-  ${it("Superficie", d.mq ? d.mq + " mq" : "non indicata", d.mqf, d.mq ? "" : "na")}${it("Piano", I.piano ? esc(I.piano.v) : esc(d.piano_pvp || "non indicato"), I.piano ? I.piano.f : "", I.piano || d.piano_pvp ? "" : "na")}
+  ${it("Superficie", d.mq ? d.mq + " mq" : "non indicata", d.mqf + (I.mq_alt ? " · altre letture: " + I.mq_alt.join(", ") : ""), d.mq ? "" : "na")}${it("Piano", I.piano ? esc(I.piano.v) : esc(d.piano_pvp || "non indicato"), I.piano ? I.piano.f : "", I.piano || d.piano_pvp ? "" : "na")}
   ${pres(d, "ascensore", "Ascensore")}${pres(d, "balcone", "Balcone / terrazzo")}${pres(d, "box", "Box / garage")}${pres(d, "posto_auto", "Posto auto")}
   ${pres(d, "cantina", "Cantina / solaio")}${pres(d, "esterno", "Giardino / cortile")}
   ${it("Locali", I.locali ? esc(I.locali.v) : "non indicato", I.locali ? I.locali.f : "", I.locali ? "" : "na")}${it("Bagni", I.bagni ? esc(I.bagni.v) : "non indicato", I.bagni ? I.bagni.f : "", I.bagni ? "" : "na")}
@@ -159,8 +211,9 @@ function dettaglio(d) {
   ${I.abuso ? `<div class="prob"><b>Possibile abuso non sanabile</b> <span class="sub">(${esc(I.abuso.f)})</span><br><i>“…${esc(I.abuso.e)}…”</i></div>` : ""}
   ${d.csan ? `<p class="sub">Nel costo totale: ${eur(d.csan)} per regolarizzare.</p>` : ""}` : '<p class="sub">Perizia non ancora letta: verrà letta in automatico in una delle prossime run.</p>'}
   ${d.leggi && d.leggi.length ? `<div class="prob"><b>Da leggere a mano:</b> ${d.leggi.map(esc).join(" · ")}</div>` : (d.perizia ? '<p class="sub">Le regole hanno trovato tutto il necessario: nessuna lettura manuale richiesta.</p>' : "")}</div>
+  ${locSec(d)}
   <div class="sec"><h3>Tempo di rivendita</h3>${l ? `<div><b>${l.mesi_min}-${l.mesi_max} mesi</b> stimati · mercato <b>${esc(l.classe)}</b>${l.taglia ? " · comune di taglia " + esc(l.taglia) : ""}</div>
-  <div class="bar"><i style="width:${Math.round(l.punteggio * 100)}%"></i></div><div class="sub">${l.motivi.map(esc).join(" · ")}</div>
+  <div class="bar"><i style="width:${Math.round(l.punteggio * 100)}%"></i></div><div class="sub">${(l.motivi || []).map(esc).join(" · ")}</div>
   <div class="sub">Il flip è calcolato con ${d.mflip || 9} mesi di detenzione. Fonte: ${esc(l.fonte)}.</div>` : '<span class="sub">Dati di compravendita non disponibili per questo comune.</span>'}</div>
   <div class="sec"><h3>Mercato di zona (OMI)</h3>${o && o.min ? `<table class="kv">${tr("Vendita", `${num(o.min)}-${num(o.max)} €/mq`)}${o.lmin ? tr("Affitto", `${o.lmin}-${o.lmax} €/mq al mese`) : ""}
   ${tr("Zona", `${esc(o.zona || "media del comune")} · ${esc(o.tip || "")}`)}${tr("Fonte", `OMI ${esc(o.sem || "")}, ${o.prec === "zona" ? "zona esatta" : "media comunale"}`)}</table>` : '<span class="sub">Quotazioni OMI non disponibili per questo comune.</span>'}</div>
@@ -179,11 +232,11 @@ let io = null;
 function render() {
   LIST = ordina(filtrati()); SHOWN = 0;
   $("#list").innerHTML = LIST.length ? "" : `<p class="empty">Nessun lotto in questa vista${VIEW === "davedere" ? ": li hai visti tutti" : ""}.</p>`;
-  more(); counts(); drawMap(); info();
+  more(); counts(); drawMap(); info(); fabs();
 }
 function info() {   // quanti lotti si vedono e quali filtri li stanno nascondendo
   const nomi = {q: "ricerca", reg: "regione", prov: "provincia", cmax: "costo max", pmin: "punteggio min", conc: "concorrenza",
-    liqf: "rivendita", sl: "solo shortlist", omi: "solo con valore di mercato"};
+    liqf: "rivendita", locf: "località", sl: "solo shortlist", omi: "solo con valore di mercato"};
   const att = Object.keys(nomi).filter(i => { const e = $("#" + i); return e.type === "checkbox" ? e.checked : e.value; }).map(i => nomi[i]);
   if (VIEW === "scad") { $("#info").innerHTML = ""; return; }
   $("#info").innerHTML = `${LIST.length} lotti in questa vista` + (att.length ? ` · filtri attivi: ${att.join(", ")} <button id="azz">Azzera</button>` : "");
@@ -200,17 +253,38 @@ function refreshCard(k) {
   const open = !!el.querySelector(".det"), d = BYK[k];
   if (!inView(d, VIEW)) { el.remove(); LIST = LIST.filter(x => x.k !== k); SHOWN = Math.max(0, SHOWN - 1); }
   else { el.outerHTML = card(d); if (open) apri(k, false); }
+  d._vk = null;
   if (markers[k]) { if (inView(d, VIEW)) markers[k].setStyle(stile(d)); else layer.removeLayer(markers[k]); }
   counts();
 }
-function apri(k, scroll) {
-  document.querySelectorAll(".c.sel").forEach(e => e.classList.remove("sel"));
-  let el = document.querySelector(`.c[data-k="${CSS.escape(k)}"]`);
-  if (!el && scroll) { const i = LIST.findIndex(x => x.k === k); if (i < 0) return; while (SHOWN <= i) more(); el = document.querySelector(`.c[data-k="${CSS.escape(k)}"]`); }
+let SEL = null;
+const cardEl = k => document.querySelector(`.c[data-k="${CSS.escape(k)}"]`);
+// Scroll affidabile: le card fuori schermo hanno un'altezza stimata (content-visibility), quindi dopo il primo salto
+// si corregge la posizione finche' la card non e' davvero in cima (prima a volte si fermava a meta' lista).
+function vaiA(el) {
+  let n = 0;
+  const go = () => { const dy = el.getBoundingClientRect().top - 8; if (Math.abs(dy) > 3) window.scrollBy(0, dy); if (++n < 12 && Math.abs(dy) > 3) requestAnimationFrame(go); };
+  el.scrollIntoView({block: "start"}); requestAnimationFrame(go);
+}
+function seleziona(k) {
+  const prima = SEL; SEL = k;
+  if (prima && prima !== k) { const p = cardEl(prima); if (p) p.classList.remove("sel"); if (markers[prima] && BYK[prima]) markers[prima].setStyle(stile(BYK[prima])); }
+  if (markers[k]) { markers[k].setStyle(stile(BYK[k])); markers[k].bringToFront(); }
+  sessionStorage.setItem("as-sel", k); fabs();
+}
+async function apri(k, scroll) {
+  let el = cardEl(k);
+  if (!el && scroll) {
+    const i = LIST.findIndex(x => x.k === k);
+    if (i < 0) { toast("Questo lotto è nascosto dai filtri o dalla vista attuale"); return; }
+    while (SHOWN <= i) more();
+    el = cardEl(k);
+  }
   if (!el) return;
-  el.classList.add("sel");
-  const slot = el.querySelector(".slot"); if (!slot.innerHTML) slot.innerHTML = dettaglio(BYK[k]);
-  if (scroll) el.scrollIntoView({behavior: "smooth", block: "start"});
+  seleziona(k); el.classList.add("sel");
+  const slot = el.querySelector(".slot");
+  if (!slot.querySelector(".det .grid")) { slot.innerHTML = '<div class="det"><p class="sub">Carico la scheda…</p></div>'; if (scroll) vaiA(el); await det(BYK[k]); slot.innerHTML = dettaglio(BYK[k]); }
+  if (scroll) vaiA(el);
 }
 $("#list").addEventListener("click", ev => {
   const c = ev.target.closest(".c"); if (!c) return; const k = c.dataset.k, d = BYK[k];
@@ -218,7 +292,8 @@ $("#list").addEventListener("click", ev => {
   if (b) {
     const e = eff(d), a = b.dataset.a, prima = {...(S[k] || {})};
     const undo = () => { S[k] = prima; LS.set("as-stato", S); render(); };
-    if (a === "pc") { const slot = c.querySelector(".slot"); if (slot.innerHTML) slot.innerHTML = ""; else { slot.innerHTML = `<div class="det"><div class="sec">${procontro(d)}</div></div>`; } return; }
+    if (a === "pc") { const slot = c.querySelector(".slot"); if (slot.innerHTML) { slot.innerHTML = ""; return; } det(d).then(() => { slot.innerHTML = `<div class="det"><div class="sec">${procontro(d)}</div></div>`; }); return; }
+    if (a === "sf") { save(k, {sf: b.dataset.l}); d._vk = null; refreshCard(k); toast(b.dataset.l ? `Stato «${b.dataset.l}»: numeri ricalcolati` : "Tornato alla stima automatica"); return; }
     if (a === "fav") save(k, {fav: !e.fav});
     else if (a === "visto") { save(k, {visto: !e.visto}); if (!e.visto) toast("Segnato come visto", undo); }
     else if (a === "rimetti") save(k, {st: ""});
@@ -230,9 +305,10 @@ $("#list").addEventListener("click", ev => {
   const slot = c.querySelector(".slot");
   if (slot.querySelector(".det .grid")) { slot.innerHTML = ""; c.classList.remove("sel"); return; }
   slot.innerHTML = ""; apri(k, false);
-  const m = markers[k]; if (m && map) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 13), {animate: true}); m.openTooltip(); }
+  const m = markers[k]; if (m && map) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 13), {animate: false}); m.openTooltip(); }
 });
-$("#list").addEventListener("input", ev => { const t = ev.target; if (t.dataset.a === "note") save(t.closest(".c").dataset.k, {note: t.value}); });
+let ntm = null;
+$("#list").addEventListener("input", ev => { const t = ev.target; if (t.dataset.a !== "note") return; clearTimeout(ntm); ntm = setTimeout(() => save(t.closest(".c").dataset.k, {note: t.value}), 400); });
 
 // ---------- scadenze, viste, filtri ----------
 function scad() {
@@ -250,7 +326,7 @@ function vista(v) {
 document.querySelectorAll("#views button").forEach(b => b.onclick = () => vista(b.dataset.v));
 function fillProv() { const r = val("reg"), s = $("#prov"), cur = s.value; s.length = 1;
   [...new Set(D.filter(d => !r || d.reg === r).map(d => d.prov).filter(Boolean))].sort().forEach(p => s.add(new Option(p, p))); s.value = cur; }
-const FILTRI = ["q", "reg", "prov", "cmax", "pmin", "conc", "liqf", "ord", "sl", "omi"];
+const FILTRI = ["q", "reg", "prov", "cmax", "pmin", "conc", "locf", "liqf", "ord", "sl", "omi"];
 let tmr = null;
 FILTRI.forEach(i => $("#" + i).addEventListener(i === "q" || i === "cmax" || i === "pmin" ? "input" : "change", () => {
   clearTimeout(tmr);
@@ -265,7 +341,7 @@ $("#menuBtn").onclick = () => { $("#menu").hidden = !$("#menu").hidden; const v 
   $("#statoLocale").textContent = `Su questo dispositivo: ${v.filter(x => x.fav).length} preferiti, ${v.filter(x => x.visto).length} visti, ${v.filter(x => x.st === "scartato").length} scartati, ${v.filter(x => x.note).length} note.`; };
 $("#exp").onclick = () => {
   const lotti = {};
-  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto)) lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ts: l.ts}; }
+  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto || l.sf !== undefined)) lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ts: l.ts}; }
   const a = document.createElement("a"), o = new Date();
   a.href = URL.createObjectURL(new Blob([JSON.stringify({versione: 1, esportato: o.toISOString(), lotti}, null, 1)], {type: "application/json"}));
   a.download = `decisioni_tablet_${o.getFullYear()}-${String(o.getMonth() + 1).padStart(2, "0")}-${String(o.getDate()).padStart(2, "0")}.json`;
@@ -278,9 +354,9 @@ $("#imp").onchange = async ev => {   // ripristina un backup (file esportato da 
     for (const [k, l] of Object.entries(j.lotti || {})) {
       const cur = S[k] || {};
       if (cur.ts && l.ts && cur.ts > l.ts) continue;   // vince la modifica piu' recente
-      S[k] = {...cur, fav: !!l.fav, st: l.stato || undefined, note: l.note || cur.note, visto: l.visto || cur.visto, ts: l.ts || cur.ts}; n++;
+      S[k] = {...cur, fav: !!l.fav, st: l.stato || undefined, note: l.note || cur.note, visto: l.visto || cur.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ts: l.ts || cur.ts}; n++;
     }
-    LS.set("as-stato", S); render(); toast(`${n} lotti ripristinati dal backup`);
+    LS.set("as-stato", S); D.forEach(d => d._vk = null); render(); toast(`${n} lotti ripristinati dal backup`);
   } catch (e) { toast("File di backup non valido"); }
   ev.target.value = "";
 };
@@ -293,7 +369,7 @@ async function start() {
   let j;
   try { j = await (await fetch("dati.json", {cache: "no-store"})).json(); }
   catch (e) { $("#agg").textContent = "dati non disponibili: apri l'app una volta con internet"; return; }
-  D = j.lotti; AGG = j.agg; D.forEach(d => { BYK[d.k] = d; d.imm = d.imm || {}; d.probl = d.probl || []; d.pro = d.pro || []; d.contro = d.contro || []; d.cont = d.cont || []; });
+  D = j.lotti; AGG = j.agg; NB = j.nb || 40; D.forEach(d => { BYK[d.k] = d; d.imm = d.imm || {}; d.probl = d.probl || []; d.pro = d.pro || []; d.contro = d.contro || []; d.cont = d.cont || []; });
   $("#agg").textContent = "dati del " + AGG;
   const cur = LS.get("as-keys-cur", null);
   if (!cur || cur.agg !== AGG) { if (cur) LS.set("as-keys-prev", cur.keys); LS.set("as-keys-cur", {agg: AGG, keys: D.map(d => d.k)}); }
@@ -304,12 +380,40 @@ async function start() {
   FILTRI.forEach(i => { if (f[i] === undefined) return; const e = $("#" + i); if (e.type === "checkbox") e.checked = f[i]; else if (i !== "prov") e.value = f[i]; });
   fillProv(); if (f.prov) $("#prov").value = f.prov;
   vista(LS.get("as-vista", "davedere") === "scad" ? "davedere" : LS.get("as-vista", "davedere"));
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  // se Android ha chiuso la pagina mentre usavi altre app, riparti dal lotto e dal punto in cui eri
+  const ks = sessionStorage.getItem("as-sel"), y = +sessionStorage.getItem("as-y") || 0;
+  if (ks && BYK[ks] && LIST.some(x => x.k === ks)) apri(ks, true); else if (y) window.scrollTo(0, y);
+  // in sottofondo (senza leggerle) scarica le schede: cosi' restano disponibili anche offline
+  if (LS.get("as-det-agg", "") !== AGG) setTimeout(async () => { for (let b = 0; b < NB; b++) { if (!navigator.onLine) break; try { await fetch(`det/${b}.json`); } catch (e) { break; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG); } }, 6000);
 }
+// ---------- temi ----------
+function tema(t) { document.documentElement.dataset.tema = t; LS.set("as-tema", t); leggiTema();
+  document.querySelectorAll("#temi button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  for (const k in markers) if (BYK[k]) markers[k].setStyle(stile(BYK[k]));
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); }
+$("#temi").innerHTML = TEMI.map(([t, n, c]) => `<button data-t="${t}"><i>${c.map(x => `<b style="background:${x}"></b>`).join("")}</i>${n}</button>`).join("");
+$("#temi").onclick = ev => { const b = ev.target.closest("button[data-t]"); if (b) tema(b.dataset.t); };
+tema(LS.get("as-tema", "rosso"));
+// ---------- pulsanti su/giu' ----------
+let mapVis = true, selVis = false, selIO = null;
+function fabs() {
+  $("#fabMap").hidden = mapVis || VIEW === "scad" || $("#vlotti").hidden;
+  $("#fabSel").hidden = !SEL || selVis || $("#vlotti").hidden || !cardEl(SEL);
+  if (selIO) { selIO.disconnect(); const el = SEL && cardEl(SEL); if (el) selIO.observe(el); }
+}
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(en => { mapVis = en[0].isIntersecting; fabs(); }, {threshold: .15}).observe($("#map"));
+  selIO = new IntersectionObserver(en => { selVis = en[0].isIntersecting; fabs(); });
+}
+$("#fabMap").onclick = () => { const r = $("#map").getBoundingClientRect(); window.scrollBy(0, r.top - 10); };
+$("#fabSel").onclick = () => { const el = SEL && cardEl(SEL); if (el) vaiA(el); };
+let ytm = null;
+addEventListener("scroll", () => { clearTimeout(ytm); ytm = setTimeout(() => sessionStorage.setItem("as-y", String(Math.round(scrollY))), 300); }, {passive: true});
 if ("serviceWorker" in navigator) {   // quando arriva una versione nuova dell'app, ricarica una volta da sola
   const primo = !navigator.serviceWorker.controller; let ric = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (!primo && !ric) { ric = true; location.reload(); } });
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 start();
+window.AS = {markers: () => markers, LIST: () => LIST, layer: () => layer, V, apri};   // solo per i test automatici
 }

@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="it"><head><meta charset="utf-8">
+<html lang="it" data-tema="rosso"><head>
+<script>try{document.documentElement.dataset.tema=JSON.parse(localStorage.getItem("as-tema"))||"rosso"}catch(e){}</script><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0E0E10">
 <title>Chef Moha</title>
@@ -17,6 +18,7 @@
   <button id="exp">Salva backup delle mie scelte (anche per l'Excel)</button>
   <label class="fileb">Ripristina da backup<input type="file" id="imp" accept="application/json,.json" hidden></label>
   <button id="resetFiltri">Azzera i filtri</button>
+  <div class="temi"><span class="sub">Tema</span><div id="temi"></div></div>
   <p class="sub" id="statoLocale"></p>
 </div>
 <nav class="views" id="views">
@@ -35,6 +37,7 @@
   <label>Costo max <input type="number" id="cmax" step="5000" inputmode="numeric" placeholder="€"></label>
   <label>Punteggio min <input type="number" id="pmin" min="0" max="100" inputmode="numeric" placeholder="0"></label>
   <select id="conc"><option value="">Concorrenza: tutte</option><option>bassa</option><option>media</option><option>alta</option></select>
+  <select id="locf"><option value="">Località: tutte</option><option value="vac">Vacanza (mare, lago o montagna)</option><option value="mare">Mare</option><option value="lago">Lago</option><option value="montagna">Montagna</option></select>
   <select id="liqf"><option value="">Rivendita: tutte</option><option value="1">fino a 6 mesi</option><option value="2">fino a 9 mesi</option><option value="3">fino a 12 mesi</option></select>
   <select id="ord"><option value="p">Ordina: punteggio</option><option value="sconto">sconto sul mercato</option><option value="costo">costo più basso</option><option value="gg">scadenza più vicina</option><option value="marg">margine flip</option><option value="rend">rendimento affitto</option><option value="liq">rivendita più rapida</option></select>
   <label class="ck"><input type="checkbox" id="sl"> solo shortlist</label>
@@ -46,6 +49,7 @@
   <p class="sub">Termini per le offerte nei prossimi 30 giorni: preferiti, sopralluoghi, offerte e shortlist.</p>
   <div class="scroll"><table><thead><tr><th>Giorni</th><th>Termine offerte</th><th>Comune</th><th>Offerta min.</th><th>Stato</th></tr></thead><tbody id="scadb"></tbody></table></div>
 </section>
+<div class="fab" id="fab"><button id="fabMap" hidden>▲ Mappa</button><button id="fabSel" hidden>▼ Lotto selezionato</button></div>
 <script src="leaflet.js"></script>
 <script src="app.js"></script>
 </body></html>
