@@ -22,7 +22,7 @@ function V(d) {
   if (d._vk !== sf) { d._v = {...d}; VK.forEach((k, i) => d._v[k] = d.sv[sf][i]); d._v.lav = sf; d._v.sfOn = true; d._vk = sf; }
   return d._v;
 }
-const TEMI = [["rosso", "Nero e rosso (attuale)", ["#0E0E10", "#D00000", "#F3F3F4"]], ["carta", "Carta e inchiostro", ["#f5f1e8", "#1f3a5f", "#1d2430"]],
+const TEMI = [["ardesia", "Ardesia (nero, grafite, arancio)", ["#0a0a0b", "#ff7a1a", "#e8c9a0"]], ["rosso", "Nero e rosso", ["#0E0E10", "#D00000", "#F3F3F4"]], ["carta", "Carta e inchiostro", ["#f5f1e8", "#1f3a5f", "#1d2430"]],
   ["notte", "Notte e ambra", ["#0b1220", "#f0a500", "#eef2fa"]], ["salvia", "Salvia e terracotta", ["#eef1ea", "#c0603a", "#4f6b4a"]],
   ["grafite", "Grafite e oro", ["#17181b", "#c9a45c", "#f1efe9"]], ["laguna", "Laguna", ["#f2f7f8", "#0f6e7a", "#14262b"]]];
 let DET = {}, NB = 40;
@@ -147,7 +147,8 @@ function card(d0) {
   <div class="slot"></div></article>`;
 }
 function it(k, v, f, cls) { return `<div class="it ${cls || ""}"><div class="k">${k}</div><div class="v">${v}</div>${f ? `<div class="f">${esc(f)}</div>` : ""}</div>`; }
-function pres(d, k, nome) { const x = d.imm[k]; return x ? it(nome, x.v ? "sì" : "no", x.f, x.v ? "yes" : "no") : it(nome, "non indicato", "", "na"); }
+function pres(d, k, nome) { const x = d.imm[k]; return x ? it(nome, x.v ? "sì" : "no", x.f, x.v ? "yes" : "no") : ""; }
+const opt = (nome, x, fmt = v => esc(v)) => x ? it(nome, fmt(x.v), x.f) : "";
 function procontro(d) {
   return `<div class="pc"><div class="pro"><h4>Pro (${d.pro.length})</h4><div class="kw">${d.pro.map(x => `<span>${esc(x)}</span>`).join("") || '<span>nessuno evidente</span>'}</div></div>
   <div class="con"><h4>Contro (${d.contro.length})</h4><div class="kw">${d.contro.map(x => `<span>${esc(x)}</span>`).join("") || "<span>nessuno evidente</span>"}</div></div></div>`;
@@ -158,12 +159,26 @@ function mailto(c, d) {
   return `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(body)}`;
 }
 const leg = (x, k, fmt, male) => x ? `<div class="it ${male(x.v) ? "no" : "yes"}"${x.e ? ` title="${esc(x.e)}"` : ""}><div class="k">${esc(k)}</div><div class="v">${esc(fmt(x.v))}</div><div class="f">${esc(x.f)}</div></div>`
-  : `<div class="it na"><div class="k">${esc(k)}</div><div class="v">non indicato</div></div>`;
+  : "";
+// Il PVP invia le foto come "file da scaricare": per vederle qui passano dal servizio pubblico di immagini wsrv.nl,
+// che le rimanda come immagini (anche ridotte, piu' leggere sul tablet).
+const img = (u, w) => `https://wsrv.nl/?url=${encodeURIComponent(u)}&w=${w}&output=jpg&q=78`;
 function fotoSec(d) {
   const f = d.foto || [];
-  if (!f.length) return '<div class="sec"><h3>Foto</h3><span class="sub">Nessuna foto sul PVP: chiedile al delegato (pulsante qui sotto).</span></div>';
-  return `<div class="sec"><h3>Foto (${f.length})</h3><div class="gal">${f.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="${esc(u)}" alt="foto ${i + 1}" onerror="this.parentNode.textContent='foto ${i + 1} ↗'"></a>`).join("")}</div>
-  <p class="nota">Tocca una foto per ingrandirla. Se non si vedono, aprile dall'annuncio PVP.</p></div>`;
+  if (!f.length) return "";
+  return `<div class="sec"><h3>Foto · ${f.length}</h3><div class="gal">${f.map((u, i) => `<button data-a="foto" data-i="${i}" aria-label="foto ${i + 1}"><img loading="lazy" decoding="async" src="${img(u, 480)}" alt="" onerror="this.closest('.gal').dataset.err=1;this.parentNode.remove()"></button>`).join("")}</div>
+  <p class="nota">Tocca una foto per vederla a schermo intero. Se non compaiono, sono nella <a href="${esc(d.url)}" target="_blank" rel="noopener">galleria dell'annuncio PVP</a>.</p></div>`;
+}
+function lightbox(d, i) {
+  const f = d.foto || []; if (!f.length) return;
+  const el = document.createElement("div"); el.className = "lb";
+  const show = () => { el.innerHTML = `<img src="${img(f[i], 1600)}" alt=""><button class="x" aria-label="chiudi">✕</button>${f.length > 1 ? '<button class="p" aria-label="precedente">‹</button><button class="n" aria-label="successiva">›</button>' : ""}<div class="cap">${i + 1} / ${f.length} · ${esc(d.com)} · <a href="${esc(d.url)}" target="_blank" rel="noopener">annuncio PVP</a></div>`; };
+  const go = k => { i = (i + k + f.length) % f.length; show(); };
+  el.onclick = ev => { const t = ev.target; if (t.classList.contains("p")) go(-1); else if (t.classList.contains("n")) go(1); else if (t.classList.contains("x") || t === el) { el.remove(); removeEventListener("keydown", kd); } };
+  let x0 = null; el.addEventListener("touchstart", e => x0 = e.touches[0].clientX, {passive: true});
+  el.addEventListener("touchend", e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); x0 = null; });
+  const kd = e => { if (e.key === "Escape") { el.remove(); removeEventListener("keydown", kd); } else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
+  addEventListener("keydown", kd); show(); document.body.append(el);
 }
 function statoSec(d0) {
   const d = V(d0), I = d0.imm || {}, sf = (S[d0.k] || {}).sf ?? d0.sfu ?? "", st = I.stato;
@@ -188,18 +203,15 @@ function dettaglio(d0) {
   <div class="sec"><h3>Pro e contro</h3>${procontro(d)}</div>
   ${fotoSec(d)}${statoSec(d0)}
   <div class="sec"><h3>I numeri</h3><table class="kv">${tr("Aggiudicazione attesa", eur(d.agg))}${tr("Valore attuale (OMI min.)", eur(d.vatt))}${tr("Valore dopo i lavori", eur(d.vpost))}
-  ${tr("Stima del perito", eur(d.stima))}${tr("Lavori (" + esc(d.lav || "n.d.") + ")", eur(d.clav))}${tr("Costo totale stimato", eur(d.costo), 1)}${tr("Margine flip", eur(d.marg) + " · ROI " + pct(d.roi))}
+  ${d.stima ? tr("Stima del perito", eur(d.stima)) : ""}${tr("Lavori (" + esc(d.lav || "n.d.") + ")", eur(d.clav))}${tr("Costo totale stimato", eur(d.costo), 1)}${tr("Margine flip", eur(d.marg) + " · ROI " + pct(d.roi))}
   ${tr("Rendimento netto affitto", pct(d.rend))}${tr("Prezzo massimo d'offerta, flip", eur(d.pmf), 1)}${tr("Prezzo massimo d'offerta, affitto", eur(d.pma), 1)}
   ${tr("Strategia consigliata", esc(d.strat || "n.d."))}</table>${d.val !== "OMI" ? '<p class="sub">Superficie non trovata: i valori di mercato non si possono calcolare. Il prezzo al metro di zona è qui sotto; la superficie è nella perizia.</p>' : ""}</div>
   <div class="sec"><h3>L'immobile</h3><div class="grid">
-  ${it("Superficie", d.mq ? d.mq + " mq" : "non indicata", d.mqf + (I.mq_alt ? " · altre letture: " + I.mq_alt.join(", ") : ""), d.mq ? "" : "na")}${it("Piano", I.piano ? esc(I.piano.v) : esc(d.piano_pvp || "non indicato"), I.piano ? I.piano.f : "", I.piano || d.piano_pvp ? "" : "na")}
+  ${d.mq ? it("Superficie", d.mq + " mq", (d.mqf || "") + (I.mq_alt ? " · altre letture: " + I.mq_alt.join(", ") : "")) : ""}${I.piano || d.piano_pvp ? it("Piano", I.piano ? esc(I.piano.v) : esc(d.piano_pvp), I.piano ? I.piano.f : "PVP") : ""}
   ${pres(d, "ascensore", "Ascensore")}${pres(d, "balcone", "Balcone / terrazzo")}${pres(d, "box", "Box / garage")}${pres(d, "posto_auto", "Posto auto")}
   ${pres(d, "cantina", "Cantina / solaio")}${pres(d, "esterno", "Giardino / cortile")}
-  ${it("Locali", I.locali ? esc(I.locali.v) : "non indicato", I.locali ? I.locali.f : "", I.locali ? "" : "na")}${it("Bagni", I.bagni ? esc(I.bagni.v) : "non indicato", I.bagni ? I.bagni.f : "", I.bagni ? "" : "na")}
-  ${it("Riscaldamento", I.riscaldamento ? esc(I.riscaldamento.v) : "non indicato", I.riscaldamento ? I.riscaldamento.f : "", I.riscaldamento ? "" : "na")}
-  ${it("Classe energetica", I.classe_energetica ? esc(I.classe_energetica.v) : "non indicata", I.classe_energetica ? I.classe_energetica.f : "", I.classe_energetica ? "" : "na")}
-  ${it("Anno di costruzione", I.anno ? I.anno.v : "non indicato", I.anno ? I.anno.f : "", I.anno ? "" : "na")}${it("Stato", I.stato ? esc(I.stato.v) : "non indicato", I.stato ? I.stato.f : "", I.stato ? "" : "na")}
-  ${it("Occupazione", esc(d.occ), "PVP")}</div>
+  ${opt("Locali", I.locali)}${opt("Bagni", I.bagni)}${opt("Riscaldamento", I.riscaldamento)}${opt("Classe energetica", I.classe_energetica)}
+  ${opt("Anno di costruzione", I.anno)}${opt("Stato", I.stato)}${d.occ && d.occ !== "n.d." ? it("Occupazione", esc(d.occ), "PVP") : ""}</div>
   ${d.probl.map(p => `<div class="prob"><b>${esc(p.n)}</b> <span class="sub">(${esc(p.f)})</span><br><i>“…${esc(p.e)}…”</i></div>`).join("")}
   ${d.flag ? `<div class="prob"><b>Dalla perizia, da verificare:</b> ${esc(d.flag)}</div>` : ""}
   <p class="sub">${d.perizia ? "Dati letti dalla descrizione PVP e dalla perizia (estrazione automatica, verifica sempre sul documento)." : "Dati letti solo dalla descrizione PVP: la perizia non è ancora stata scaricata."}</p></div>
@@ -263,8 +275,9 @@ const cardEl = k => document.querySelector(`.c[data-k="${CSS.escape(k)}"]`);
 // si corregge la posizione finche' la card non e' davvero in cima (prima a volte si fermava a meta' lista).
 function vaiA(el) {
   let n = 0;
-  const go = () => { const dy = el.getBoundingClientRect().top - 8; if (Math.abs(dy) > 3) window.scrollBy(0, dy); if (++n < 12 && Math.abs(dy) > 3) requestAnimationFrame(go); };
-  el.scrollIntoView({block: "start"}); requestAnimationFrame(go);
+  const off = ($(".top")?.getBoundingClientRect().height || 0) + 10;
+  const go = () => { const dy = el.getBoundingClientRect().top - off; if (Math.abs(dy) > 3) window.scrollBy(0, dy); if (++n < 12 && Math.abs(dy) > 3) requestAnimationFrame(go); };
+  window.scrollTo(0, el.getBoundingClientRect().top + scrollY - off); requestAnimationFrame(go);
 }
 function seleziona(k) {
   const prima = SEL; SEL = k;
@@ -293,6 +306,7 @@ $("#list").addEventListener("click", ev => {
     const e = eff(d), a = b.dataset.a, prima = {...(S[k] || {})};
     const undo = () => { S[k] = prima; LS.set("as-stato", S); render(); };
     if (a === "pc") { const slot = c.querySelector(".slot"); if (slot.innerHTML) { slot.innerHTML = ""; return; } det(d).then(() => { slot.innerHTML = `<div class="det"><div class="sec">${procontro(d)}</div></div>`; }); return; }
+    if (a === "foto") { lightbox(d, +b.dataset.i); return; }
     if (a === "sf") { save(k, {sf: b.dataset.l}); d._vk = null; refreshCard(k); toast(b.dataset.l ? `Stato «${b.dataset.l}»: numeri ricalcolati` : "Tornato alla stima automatica"); return; }
     if (a === "fav") save(k, {fav: !e.fav});
     else if (a === "visto") { save(k, {visto: !e.visto}); if (!e.visto) toast("Segnato come visto", undo); }
@@ -387,17 +401,17 @@ async function start() {
   if (LS.get("as-det-agg", "") !== AGG) setTimeout(async () => { for (let b = 0; b < NB; b++) { if (!navigator.onLine) break; try { await fetch(`det/${b}.json`); } catch (e) { break; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG); } }, 6000);
 }
 // ---------- temi ----------
-function tema(t) { document.documentElement.dataset.tema = t; LS.set("as-tema", t); leggiTema();
+function tema(t) { document.documentElement.dataset.tema = t; LS.set("as-tema2", t); leggiTema();
   document.querySelectorAll("#temi button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
   for (const k in markers) if (BYK[k]) markers[k].setStyle(stile(BYK[k]));
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); }
 $("#temi").innerHTML = TEMI.map(([t, n, c]) => `<button data-t="${t}"><i>${c.map(x => `<b style="background:${x}"></b>`).join("")}</i>${n}</button>`).join("");
 $("#temi").onclick = ev => { const b = ev.target.closest("button[data-t]"); if (b) tema(b.dataset.t); };
-tema(LS.get("as-tema", "rosso"));
+tema(LS.get("as-tema2", "ardesia"));
 // ---------- pulsanti su/giu' ----------
 let mapVis = true, selVis = false, selIO = null;
 function fabs() {
-  $("#fabMap").hidden = mapVis || VIEW === "scad" || $("#vlotti").hidden;
+  $("#fabMap").hidden = scrollY < 500;
   $("#fabSel").hidden = !SEL || selVis || $("#vlotti").hidden || !cardEl(SEL);
   if (selIO) { selIO.disconnect(); const el = SEL && cardEl(SEL); if (el) selIO.observe(el); }
 }
@@ -405,10 +419,11 @@ if ("IntersectionObserver" in window) {
   new IntersectionObserver(en => { mapVis = en[0].isIntersecting; fabs(); }, {threshold: .15}).observe($("#map"));
   selIO = new IntersectionObserver(en => { selVis = en[0].isIntersecting; fabs(); });
 }
-$("#fabMap").onclick = () => { const r = $("#map").getBoundingClientRect(); window.scrollBy(0, r.top - 10); };
+$("#fabMap").onclick = () => window.scrollTo(0, 0);
 $("#fabSel").onclick = () => { const el = SEL && cardEl(SEL); if (el) vaiA(el); };
 let ytm = null;
-addEventListener("scroll", () => { clearTimeout(ytm); ytm = setTimeout(() => sessionStorage.setItem("as-y", String(Math.round(scrollY))), 300); }, {passive: true});
+let fabUp = false;
+addEventListener("scroll", () => { const up = scrollY >= 500; if (up !== fabUp) { fabUp = up; fabs(); } clearTimeout(ytm); ytm = setTimeout(() => sessionStorage.setItem("as-y", String(Math.round(scrollY))), 300); }, {passive: true});
 if ("serviceWorker" in navigator) {   // quando arriva una versione nuova dell'app, ricarica una volta da sola
   const primo = !navigator.serviceWorker.controller; let ric = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (!primo && !ric) { ric = true; location.reload(); } });
