@@ -191,6 +191,26 @@ function statoSec(d0) {
   <div style="margin-top:8px">Lavori stimati: <b>${eur(d.clav)}</b> <span class="sub">(${d.sfOn ? "con lo stato scelto da te" : esc(d0.lavw || d0.lav || "")}${d0.lavmq != null && !d.sfOn ? ", " + d0.lavmq + " €/mq + 20% imprevisti" : ""})</span></div>
   ${d0.sv ? `<p class="nota">Hai visto le foto? Scegli tu lo stato: costi, margine e punteggio si ricalcolano subito.</p><div class="statof">${b}${sf ? '<button data-a="sf" data-l="">automatico</button>' : ""}</div>` : '<p class="nota">Senza superficie o valori OMI il calcolo dei lavori non è possibile.</p>'}</div>`;
 }
+// Storia del prezzo e prossima asta: se va deserta il giudice puo' ribassare fino a 1/4 (art. 591 c.p.c.)
+function storiaSec(d) {
+  const st = (d.storia || []).map(([t, p]) => ({t, p})).concat(d.pb ? [{t: d.asta, p: d.pb, ora: 1}] : []);
+  if (!d.pb) return "";
+  const max = Math.max(...st.map(x => x.p)), nx = d.pb * 0.75;
+  const riga = (x, i) => `<tr${x.ora ? ' class="big"' : ""}><td>${i + 1}ª asta · ${esc(dt(x.t))}</td><td><span class="hbar"><i style="width:${Math.round(x.p / max * 100)}%"></i></span>${eur(x.p)}</td></tr>`;
+  return `<div class="sec"><h3>Storia del prezzo</h3><table class="kv">${st.map(riga).join("")}
+  <tr><td>Se va deserta, ${st.length + 1}ª asta (stima)</td><td>prezzo base ~${eur(nx)} · offerta min. ~${eur(nx * 0.75)}</td></tr></table>
+  <p class="nota">Ribasso tipico del 25% a ogni asta deserta (art. 591 c.p.c.); il giudice può decidere un ribasso minore.${st.length > 1 ? ` Dal primo prezzo: −${Math.round((1 - d.pb / max) * 100)}%.` : ""}</p></div>`;
+}
+// Confronto con gli annunci: solo link a ricerche già impostate (nessuna lettura automatica dei portali)
+function annunciSec(d) {
+  const slug = (d.com || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/'/g, "-").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const mq = d.mq ? `&superficieMinima=${Math.round(d.mq * 0.8)}&superficieMassima=${Math.round(d.mq * 1.2)}` : "";
+  const im = `https://www.immobiliare.it/vendita-case/${slug}/?criterio=rilevanza${mq}`;
+  const ig = `https://www.idealista.it/vendita-case/${slug}/`;
+  const go = `https://www.google.com/search?q=${encodeURIComponent(`case in vendita ${d.com} ${d.ind || ""} ${d.mq ? Math.round(d.mq) + " mq" : ""}`)}`;
+  return `<div class="sec"><h3>Confronta con gli annunci</h3><div class="links" style="margin-top:0"><a href="${im}" target="_blank" rel="noopener">Immobiliare.it${d.mq ? ` · ${Math.round(d.mq * 0.8)}-${Math.round(d.mq * 1.2)} mq` : ""}</a><a href="${ig}" target="_blank" rel="noopener">Idealista</a><a href="${go}" target="_blank" rel="noopener">Google</a></div>
+  <p class="nota">I portali mostrano prezzi richiesti, di solito 10-25% sopra i prezzi di vendita reali (OMI). Valore dopo i lavori qui: ${d.epost ? num(d.epost) + " €/mq" : "n.d."}.</p></div>`;
+}
 function locSec(d) {
   const l = d.loc; if (!l) return "";
   const t = l.tipi.length ? l.tipi.map(x => LOCN[x]).join(" · ") : "nessuna (né mare, né lago, né montagna)";
@@ -225,7 +245,7 @@ function dettaglio(d0) {
   ${I.abuso ? `<div class="prob"><b>Possibile abuso non sanabile</b> <span class="sub">(${esc(I.abuso.f)})</span><br><i>“…${esc(I.abuso.e)}…”</i></div>` : ""}
   ${d.csan ? `<p class="sub">Nel costo totale: ${eur(d.csan)} per regolarizzare.</p>` : ""}` : '<p class="sub">Perizia non ancora letta: verrà letta in automatico in una delle prossime run.</p>'}
   ${d.leggi && d.leggi.length ? `<div class="prob"><b>Da leggere a mano:</b> ${d.leggi.map(esc).join(" · ")}</div>` : (d.perizia ? '<p class="sub">Le regole hanno trovato tutto il necessario: nessuna lettura manuale richiesta.</p>' : "")}</div>
-  ${locSec(d)}
+  ${storiaSec(d)}${annunciSec(d)}${locSec(d)}
   <div class="sec"><h3>Tempo di rivendita</h3>${l ? `<div><b>${l.mesi_min}-${l.mesi_max} mesi</b> stimati · mercato <b>${esc(l.classe)}</b>${l.taglia ? " · comune di taglia " + esc(l.taglia) : ""}</div>
   <div class="bar"><i style="width:${Math.round(l.punteggio * 100)}%"></i></div><div class="sub">${(l.motivi || []).map(esc).join(" · ")}</div>
   <div class="sub">Il flip è calcolato con ${d.mflip || 9} mesi di detenzione. Fonte: ${esc(l.fonte)}.</div>` : '<span class="sub">Dati di compravendita non disponibili per questo comune.</span>'}</div>
