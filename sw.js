@@ -1,11 +1,11 @@
 // Chef Moha service worker: app offline, dati aggiornati appena c'e' rete, tile della mappa gia' viste salvate.
-const V = "as-app-568c4f25f3", TILES = "as-tiles", MAX_TILES = 1200;   // ~25 MB
-const SHELL = ["./", "index.html", "app.js", "app.css", "leaflet.js", "leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const V = "as-app-f9874d1d74", TILES = "as-tiles", MAX_TILES = 1200, IMG = "as-img", MAX_IMG = 500;   // ~25 MB + ~10 MB di copertine
+const SHELL = ["./", "index.html", "app.js", "app.css", "leaflet.js", "leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png", "fonts/InstrumentSerif-normal-400.woff2", "fonts/InstrumentSerif-italic-400.woff2", "fonts/JetBrainsMono.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
-self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== TILES).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
-async function trim() {
-  const c = await caches.open(TILES), ks = await c.keys();
-  for (let i = 0; i < ks.length - MAX_TILES; i++) await c.delete(ks[i]);
+self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== TILES && k !== IMG).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+async function trim(nome = TILES, max = MAX_TILES) {
+  const c = await caches.open(nome), ks = await c.keys();
+  for (let i = 0; i < ks.length - max; i++) await c.delete(ks[i]);
 }
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
@@ -15,6 +15,15 @@ self.addEventListener("fetch", e => {
       const hit = await c.match(e.request);
       if (hit) return hit;
       try { const r = await fetch(e.request); if (r.ok || r.type === "opaque") { c.put(e.request, r.clone()); trim(); } return r; }
+      catch (err) { return new Response("", { status: 504 }); }
+    }));
+    return;
+  }
+  if (u.hostname === "wsrv.nl" && u.searchParams.get("w") === "240") {   // copertine delle card: restano anche offline
+    e.respondWith(caches.open(IMG).then(async c => {
+      const hit = await c.match(e.request);
+      if (hit) return hit;
+      try { const r = await fetch(e.request); if (r.ok || r.type === "opaque") { c.put(e.request, r.clone()); trim(IMG, MAX_IMG); } return r; }
       catch (err) { return new Response("", { status: 504 }); }
     }));
     return;
