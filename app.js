@@ -1,790 +1,612 @@
-// Chef Moha: dati da dati.json (aggiornato dalla run del PC); decisioni e note salvate SOLO su questo dispositivo.
+// Chef Moha: dati da dati.json (scritto dalla run del PC); decisioni e note salvate SOLO su questo dispositivo.
+// I conti sono in valuta.js, gemella di astescout/valuation.py.
 {
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const num = v => (v < 0 ? "−" : "") + String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-const eur = v => v == null ? "n.d." : num(v) + " €";
-const keur = v => v == null ? "n.d." : Math.abs(v) >= 1000 ? (v < 0 ? "−" : "") + (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : Math.abs(v) >= 10000 ? 0 : 1).replace(".", ",") + "k€" : num(v) + " €";
-const dt = s => { const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(s || ""); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] && m[4] !== "00:00" ? " " + m[4] : ""}` : (s || "n.d."); };
+const eur = v => v == null ? "n.d." : num(v) + "\u00a0€";
+const keur = v => v == null ? "n.d." : Math.abs(v) >= 1000 ? (v < 0 ? "−" : "") + (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 9950 ? 0 : 1).replace(".", ",").replace(",0", "") + "k\u00a0€" : num(v) + "\u00a0€";
+const piu = v => (v > 0 ? "+" : "") + keur(v);
 const pct = v => v == null ? "n.d." : Math.round(v * 100) + "%";
+const prob = v => v == null ? "n.d." : v < .01 ? "meno dell'1%" : v > .99 ? "oltre il 99%" : pct(v);
+const nome = s => s && s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s'.-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : s || "";   // il PVP scrive molti nomi in maiuscolo
+const km = v => v == null ? "n.d." : String(v).replace(".", ",") + " km";
+const DATA = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/;
 const MESI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+const dt = s => { const m = DATA.exec(s || ""); return m ? `${+m[3]} ${MESI[m[2] - 1]} ${m[1]}${m[4] && m[4] + m[5] !== "0000" ? ` ore ${m[4]}:${m[5]}` : ""}` : s || "n.d."; };
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast("Spazio locale non disponibile: le modifiche non verranno salvate"); } }
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast("Spazio pieno: le modifiche non vengono salvate"); } }
 };
-let S = LS.get("as-stato", {});        // {lotto_key: {fav, st, note, visto, sf, ck, ts}}
-let D = [], BYK = {}, AGG = "", NEW = new Set(), VIEW = "davedere", LIST = [], SHOWN = 0, map = null, layer = null, markers = {}, fitNext = true;
-let Q = new Set(LS.get("as-quick", [])), CMP = LS.get("as-cmp", []), MOD2 = false;   // MOD2: dati con margine al netto delle tasse
-const PAGE = 30;
+// ---------- stato ----------
+let S = LS.get("as-stato", {});   // scelte per lotto: {lotto_key: {fav, st, note, visto, sf, pm, vf, ck, ts}}
+let D = [], BYK = {}, AGG = "", NB = 40, PAR = null, NEW = new Set(), LIST = [], SHOWN = 0;
+let LAV = LS.get("as-lav", false), CMP = LS.get("as-cmp", []), Q = new Set(LS.get("as-quick", []));
+let F = LS.get("as-filtri", {}), STATO = LS.get("as-vista", "davedere"), SEZ = "lotti";
+let SEL = null, OFFERTA = null, TAB = "sintesi", AREA = false;
 const LIV = ["pessimo", "da ristrutturare", "da sistemare", "discreto", "buono", "ottimo"];
-// ---------- valutazione: gemella di valuation.valuta() (stessi parametri "par" e "vm" scritti dalla run) ----------
-let PAR = null, LAV = LS.get("as-lav", false);   // LAV: scenario con lavori (interruttore globale)
-function interp(pts, x) {
-  if (x <= pts[0][0]) return pts[0][1];
-  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); }
-  return pts[pts.length - 1][1];
-}
-function valuta(vm, o = {}) {
-  const par = PAR, mq = vm.mq, P = o.P ?? vm.P, lav = !!o.lav, pm = o.pm !== undefined && o.pm !== null ? o.pm : vm.pm;
-  let B = vm.B, PL = vm.PL;
-  if (pm) { const rap = Math.min(B && PL ? PL / B : par.po, par.pr ?? 1.12); B = pm * (1 - par.tt); PL = B * rap; }
-  const auto = o.voto == null, v = auto ? vm.vo : o.voto;
-  let eurLav = interp(par.lav, v); if (vm.st && auto) eurLav = Math.max(eurLav, par.str);
-  const eurVa = Math.min(v <= 4 ? B * interp(par.sf, v) : B + (PL - B) * Math.min(1, v - 4), Math.max(PL - eurLav * (1 + par.imp), B * (par.fmin ?? 0.35)));
-  const va = mq * eurVa, vp = mq * PL;
-  const lavori = mq * eurLav * (1 + par.imp), lv = lav ? lavori : 0, valore = lav ? vp : va;
-  const mesi = (lav ? vm.m1 : vm.m0) + vm.mx, mens = vm.cm + vm.ut + vm.im / 12, re = vm.re;
-  const imp = p => Math.max(0.09 * (re ? re * 1.05 * 120 : p), 1000) + 100;
-  const spese = vm.sp + vm.ar + vm.sa, vendita = valore * (1 - par.cv);
-  const can = vm.ca * (lav ? 1 : Math.min(1, interp(par.sf, v)));
-  const netto = can * (1 - par.sfa / 12) * (1 - par.ced) - vm.im - vm.cm * 12 * par.cq - can * par.man;
-  const conto = p => { const i = imp(p), det = mens * mesi, cf = p + i + spese + lv + det;
-    const tasse = par.tp * Math.max(0, vendita - (p + i + vm.sp + vm.sa + lv)), marg = vendita - cf - tasse, ca = p + i + spese + lv + mens * (vm.ma + vm.mx);
-    return {imp: i, det, cf, tasse, marg, ca, roi: cf ? marg / cf : null, rend: ca ? netto / ca : null}; };
-  const x = conto(P);
-  const out = {va, vp, valore, lavori, lv, mesi, mens, spese, cvend: valore * par.cv, netto, canone: can, eur_mq: valore / mq, B, PL, ...x, sconto: valore ? 1 - x.cf / valore : null};
-  const bis = ok => { if (!ok(conto(0))) return 0; let lo = 0, hi = Math.max(valore, 1000) * 2;
-    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (ok(conto(m))) lo = m; else hi = m; } return Math.floor(lo / 100) * 100; };
-  out.pmf = bis(y => y.roi >= par.tm); out.pma = netto > 0 ? bis(y => y.rend >= par.tr) : 0;
-  const st = [[lav ? "flip con lavori" : "flip com'è", out.roi >= par.tm], ["affitto", out.rend >= par.tr]].filter(z => z[1]).map(z => z[0]);
-  out.strat = st.length ? st.join(" + ") : "nessuna sopra i target";
-  if (vm.sb != null) { const w = par.w, cl = z => Math.max(0, Math.min(1, z));
-    const pts = w.s * cl((out.sconto || 0) / 0.6) + w.t * cl((par.tmax - x.cf) / (par.tmax - 15000)) + w.r * cl(Math.max(x.roi / 0.4, x.rend / 0.12));
-    let p = Math.round(1000 * (vm.sb + pts) / par.tw) / 10; if (vm.cap != null) p = Math.min(p, vm.cap); out.p = p; }
-  return out;
-}
-const pmDi = d => { const s = S[d.k] || {}; return s.pm !== undefined ? s.pm : (d.vm && d.vm.pm) || null; };
-const votoDi = d => { const sf = (S[d.k] || {}).sf ?? d.sfu ?? ""; return sf && PAR && PAR.liv[sf] != null ? PAR.liv[sf] : null; };
-// numeri del lotto con le tue scelte: lavori si/no, stato visto dalle foto, prezzo verificato sugli annunci
-function V(d, lav = LAV) {
-  if (!d.vm || !PAR) return d;
-  const sf = (S[d.k] || {}).sf ?? d.sfu ?? "", pm = pmDi(d), sig = `${lav ? 1 : 0}|${sf}|${pm || ""}`;
-  if (d._vk === sig && lav === LAV) return d._v;
-  const r = valuta(d.vm, {lav, voto: votoDi(d), pm: pm || 0});
-  const v = {...d, p: r.p, costo: r.cf, sconto: r.sconto, marg: r.marg, roi: r.roi, rend: r.rend, pmf: r.pmf, pma: r.pma, tplus: r.tasse,
-    strat: d.vm.cap != null ? "bloccata: " + (d.vinc || "vincolo") : r.strat, vatt: r.va, vpost: r.vp, valore: r.valore, clav: r.lavori,
-    R: r, sfOn: !!sf, lav: sf || d.lav, pmOn: !!pm, lavOn: lav};
-  if (lav !== LAV) return v;
-  d._v = v; d._vk = sig; return v;
-}
-const TEMI = [["ardesia", "Ardesia (nero, grafite, arancio)", ["#0a0a0b", "#ff7a1a", "#e8c9a0"]], ["rosso", "Nero e rosso", ["#0E0E10", "#D00000", "#F3F3F4"]], ["carta", "Carta e inchiostro", ["#f5f1e8", "#1f3a5f", "#1d2430"]],
-  ["notte", "Notte e ambra", ["#0b1220", "#f0a500", "#eef2fa"]], ["salvia", "Salvia e terracotta", ["#eef1ea", "#c0603a", "#4f6b4a"]],
-  ["grafite", "Grafite e oro", ["#17181b", "#c9a45c", "#f1efe9"]], ["laguna", "Laguna", ["#f2f7f8", "#0f6e7a", "#14262b"]]];
-// filtri rapidi (un tocco)
-const QUICK = [["sl", "Shortlist", d => d.sl], ["rib", "Già ribassate", d => (d.nprec || 0) >= 1], ["lib", "Libere", d => d.occ === "libero"],
-  ["foto", "Con foto", d => (d.nf || 0) > 0], ["nov", "Senza vincoli", d => !d.vinc], ["urg", "Termine ≤ 14 gg", d => d.gg != null && d.gg >= 0 && d.gg <= 14], ["pv", "Prezzo verificato", d => !!pmDi(d)]];
-// checklist prima di offrire (salvata per lotto su questo dispositivo)
-const CK = [["Perizia letta", "vincoli, conformità, occupazione, spese: le pagine segnalate qui sotto"],
+const STRETTO = matchMedia("(max-width:899px)"), LARGO = matchMedia("(min-width:1440px)");
+const TEMI = [["ardesia", "Ardesia", ["#0a0a0b", "#ff7a1a", "#e8c9a0"]], ["rosso", "Nero e rosso", ["#0E0E10", "#D00000", "#F3F3F4"]], ["carta", "Carta", ["#f5f1e8", "#1f3a5f", "#1d2430"]],
+  ["notte", "Notte", ["#0b1220", "#f0a500", "#eef2fa"]], ["salvia", "Salvia", ["#eef1ea", "#c0603a", "#4f6b4a"]], ["grafite", "Grafite", ["#17181b", "#c9a45c", "#f1efe9"]], ["laguna", "Laguna", ["#f2f7f8", "#0f6e7a", "#14262b"]]];
+const CK = [["Perizia letta", "vincoli, conformità, occupazione e spese"],
   ["Foto viste o sopralluogo fatto", "stato reale, parti comuni, vicinato"],
-  ["Spese condominiali chieste all'amministratore", "arretrate (anno in corso + precedente) e straordinarie già deliberate"],
+  ["Spese condominiali chieste all'amministratore", "arretrate (anno in corso e precedente) e straordinarie già deliberate"],
   ["Occupazione verificata con il custode", "chi c'è, con quale titolo, tempi di liberazione"],
   ["Difformità e costi di sanatoria chiariti", "con un tecnico se la perizia parla di difformità"],
-  ["Prezzo massimo deciso", "dal calcolatore: non superarlo durante la gara"],
+  ["Prezzo massimo deciso", "e da non superare durante la gara"],
   ["Cauzione pronta", "di solito il 10% del prezzo offerto, con le modalità dell'avviso"],
   ["Firma digitale e PEC pronte, avviso riletto", "termine offerte, modalità di gara, saldo prezzo"],
-  ["Mutuo (se serve)", "delibera della banca prima dell'asta: il saldo va pagato entro il termine dell'avviso"]];
-let DET = {}, NB = 40;
-async function det(d) {   // scheda completa: caricata solo quando serve (det/NN.json)
-  const b = d.id % NB;
-  if (!DET[b]) DET[b] = fetch(`det/${b}.json`).then(r => r.json()).catch(() => { delete DET[b]; return {}; });
-  const x = (await DET[b])[d.k];
-  if (x && !d._det) { Object.assign(d, x); d._det = true; d._vk = null; }
-  return d;
-}
+  ["Mutuo, se serve", "delibera della banca prima dell'asta: il saldo va pagato entro il termine dell'avviso"]];
 
 function toast(t, undo) {
-  document.querySelectorAll(".toast").forEach(e => e.remove());
-  const e = document.createElement("div"); e.className = "toast"; e.innerHTML = "<span></span>"; e.firstChild.textContent = t;
+  $$(".toast").forEach(e => e.remove());
+  const e = document.createElement("div"); e.className = "toast"; e.setAttribute("role", "status"); e.textContent = t;
   if (undo) { const b = document.createElement("button"); b.textContent = "Annulla"; b.onclick = () => { undo(); e.remove(); }; e.append(b); }
-  document.body.append(e); setTimeout(() => e.remove(), undo ? 5000 : 2600);
+  document.body.append(e); setTimeout(() => e.remove(), undo ? 6000 : 3000);
 }
-function save(k, patch) { S[k] = {...(S[k] || {}), ...patch, ts: new Date().toISOString()}; LS.set("as-stato", S); }
-function eff(d) {   // il tablet vince; altrimenti quello che c'e' nell'Excel
+function save(k, patch) { S[k] = {...(S[k] || {}), ...patch, ts: new Date().toISOString()}; LS.set("as-stato", S); if (BYK[k]) BYK[k]._vk = null; }
+function eff(d) {   // le scelte fatte qui vincono; altrimenti quelle scritte nell'Excel
   const l = S[d.k] || {}, dec = d.dec || "";
   return {fav: l.fav ?? ["seguo", "sopralluogo", "offerta"].includes(dec),
-          st: l.st ?? (["scartato", "sopralluogo", "offerta"].includes(dec) ? dec : ""), note: l.note ?? "", visto: !!l.visto, ck: l.ck || []};
+    st: l.st ?? (["scartato", "sopralluogo", "offerta"].includes(dec) ? dec : ""), note: l.note ?? "", visto: !!l.visto, ck: l.ck || []};
 }
-const inView = (d, v) => { const e = eff(d);
-  if (v === "scartati") return e.st === "scartato";
-  if (e.st === "scartato") return v === "tutti";
-  if (v === "preferiti") return e.fav;
-  if (v === "visti") return e.visto;
-  if (v === "nuovi") return NEW.has(d.k) && !e.visto;
-  if (v === "davedere") return !e.visto;
-  return true; };
-function counts() {
-  let dv = 0, vi = 0, fa = 0, sc = 0, nu = 0;
-  for (const d of D) { const e = eff(d); if (e.st === "scartato") { sc++; continue; } if (e.visto) vi++; else dv++; if (e.fav) fa++; if (NEW.has(d.k) && !e.visto) nu++; }
-  $("#counts").innerHTML = `<span><b>${dv}</b>da vedere</span><span><b>${fa}</b>preferiti</span><span><b>${nu}</b>nuovi</span><span><b>${vi}</b>visti</span>`;
-  const n = {davedere: dv, nuovi: nu, preferiti: fa, visti: vi, scartati: sc, cmp: CMP.length};
-  document.querySelectorAll("#views button").forEach(b => { if (!b._t) b._t = b.textContent; b.innerHTML = esc(b._t) + (n[b.dataset.v] ? `<b>${n[b.dataset.v]}</b>` : ""); });
+
+// ---------- valutazione ----------
+const pmDi = d => { const s = S[d.k] || {}; return s.pm !== undefined ? s.pm || null : (d.vm && d.vm.pm) || null; };
+const sfDi = d => (S[d.k] || {}).sf ?? d.sfu ?? "";
+const vfDi = d => !!((S[d.k] || {}).vf ?? d.vf);   // "ho verificato": toglie il tetto al punteggio
+const opz = (d, lav = LAV) => { const sf = sfDi(d); return {lav, verificato: vfDi(d), voto: sf && PAR.liv[sf] != null ? PAR.liv[sf] : null, pm: pmDi(d)}; };
+const conto = (d, P, lav = LAV) => Valuta.calcola(!pmDi(d) && d.vm.pm ? {...d.vm, pm: null} : d.vm, PAR, {...opz(d, lav), P});
+// numeri del lotto con le tue scelte. Se non hai cambiato nulla bastano quelli gia' calcolati dalla run
+function V(d) {
+  const mio = LAV || sfDi(d) !== (d.sfu ?? "") || pmDi(d) !== ((d.vm && d.vm.pm) || null) || vfDi(d) !== !!d.vf, sig = mio ? `${LAV}|${sfDi(d)}|${pmDi(d)}|${vfDi(d)}` : "run";
+  if (d._vk === sig) return d._v;
+  let v;
+  if (!mio || !d.vm) v = {p: d.p, pot: d.pot ?? d.p, P: d.agg, cf: d.cf, valore: d.va, lo: d.lo, hi: d.hi, marg: d.marg, roi: d.roi, rend: d.rend, p20: d.p20, perdi: d.perdi,
+    pari: d.pari, solo: d.solo, vinci: d.vinci, pmf: d.pmf, pma: d.pma, max: Math.max(d.pmf || 0, d.pma || 0), strat: d.strat};
+  else {
+    v = conto(d);
+    const o = opz(d);
+    v.pot = Valuta.calcola(d.vm, PAR, {...o, soloOmi: true, verificato: true}).p;
+    if (d.vm.cap === 30) v.strat = "bloccata: " + (d.vinc || "vincolo");
+  }
+  d._vk = sig; d._v = v; return v;
+}
+// prezzo da cui partono i conti della scheda: la tua offerta oppure quello probabile, arrotondato alle centinaia
+const prezzo = d => OFFERTA ?? Math.max(d.om, Math.round(V(d).P / 100) * 100);
+const bloccato = d => !!d.vm && d.vm.cap === 30;
+const FASCE = [[65, "Occasione", "a"], [50, "Interessante", "b"], [35, "Al limite", "c"], [-1, "Debole", "d"]];
+const fascia = (d, v = V(d)) => bloccato(d) ? [0, "Bloccato", "x"] : FASCE.find(f => v.p >= f[0]);
+// non e' (ancora) un'occasione, ma lo diventa se i controlli a mano vanno bene
+const potenziale = (d, v = V(d)) => !bloccato(d) && v.p < 65 && v.pot >= 65 && v.pot >= v.p + 8;
+const fermo = d => d.vm && d.vm.ct && !vfDi(d) ? d.vm.ct : null;
+
+// ---------- date: i giorni si contano adesso, non al momento della run ----------
+function giorni(d) {
+  const m = DATA.exec(d.term || d.asta || ""); if (!m) return null;
+  const o = new Date(), g = Math.round((Date.UTC(m[1], m[2] - 1, m[3]) - Date.UTC(o.getFullYear(), o.getMonth(), o.getDate())) / 864e5);
+  if (g === 0 && m[4] && m[4] + m[5] !== "0000" && o.getHours() * 60 + o.getMinutes() > +m[4] * 60 + +m[5]) return -1;
+  return g;
+}
+const scaduto = d => { const g = giorni(d); return g != null && g < 0; };
+function quando(d) {
+  const g = giorni(d); if (g == null) return "data da verificare";
+  return g < 0 ? "termine passato" : g === 0 ? "scade oggi" : g === 1 ? "scade domani" : `scade tra ${g} giorni`;
+}
+const urg = d => { const g = giorni(d); return g == null || g < 0 ? "" : g <= 7 ? "u" : ""; };
+
+// ---------- filtri ----------
+const QUICK = [["sl", "In shortlist", d => d.sl], ["nov", "Senza vincoli", d => !d.vinc], ["lib", "Libere", d => d.occ === "libero"], ["foto", "Con foto", d => d.nf > 0],
+  ["rib", "Già ribassate", d => (d.nprec || 0) >= 1], ["urg", "Scade entro 14 giorni", d => { const g = giorni(d); return g != null && g <= 14; }], ["pv", "Prezzo verificato da me", d => !!pmDi(d)]];
+const OPZ = {
+  conc: ["Concorrenza", [["bassa", "Bassa"], ["media", "Media"], ["alta", "Alta"]], (d, x) => d.conc === x],
+  roundf: ["Numero d'asta", [["1", "1ª"], ["2", "2ª"], ["3", "3ª"], ["4", "4ª o oltre"]], (d, x) => x === "r" ? d.nprec >= 1 : x === "4" ? d.nprec >= 3 : (d.nprec || 0) + 1 === +x],
+  liqf: ["Rivendita entro", [["1", "6 mesi"], ["2", "9 mesi"], ["3", "12 mesi"]], (d, x) => d.liq && d.liq.mesi_max <= [0, 6, 9, 12][x]],
+  locf: ["Località", [["vac", "Vacanza"], ["mare", "Mare"], ["lago", "Lago"], ["montagna", "Montagna"]], (d, x) => d.loc && (x === "vac" ? d.loc.tipi.length > 0 : d.loc.tipi.includes(x))]};
+const ORD = [["p", "punteggio", (d, v) => -v.p], ["pot", "punteggio se i controlli vanno bene", (d, v) => -v.pot], ["p20", "probabilità di guadagno", (d, v) => -v.p20], ["marg", "guadagno netto", (d, v) => -v.marg],
+  ["costo", "costo più basso", (d, v) => v.cf], ["gg", "scadenza più vicina", d => giorni(d) ?? 1e6], ["rend", "rendimento da affitto", (d, v) => -(v.rend ?? -9)], ["liq", "rivendita più rapida", d => d.liq ? d.liq.mesi_max : 99]];
+const STATI = [["davedere", "Da vedere", (d, e) => !e.visto], ["nuovi", "Nuovi", (d, e) => NEW.has(d.k) && !e.visto], ["verificare", "Da verificare", (d, e) => !e.visto && potenziale(d)],
+  ["visti", "Visti", (d, e) => e.visto], ["scartati", "Scartati", (d, e) => e.st === "scartato"], ["tutti", "Tutti", () => true]];
+function inStato(d, s) {
+  const e = eff(d);
+  if (s === "preferiti") return e.fav && e.st !== "scartato";
+  if (s === "scartati") return e.st === "scartato";
+  if (s !== "tutti" && (e.st === "scartato" || scaduto(d))) return false;
+  return STATI.find(x => x[0] === s)[2](d, e);
+}
+const cercabile = d => d._t || (d._t = [d.com, d.ind, d.id, d.note, d.prov, d.reg, d.vinc].join(" ").toLowerCase());
+function passa(d) {
+  const v = V(d), q = (F.q || "").trim().toLowerCase();
+  return (!F.reg || d.reg === F.reg) && (!F.prov || d.prov === F.prov) && (!F.cmax || v.cf <= +F.cmax) && (!F.pmin || v.p >= +F.pmin) && (!F.omi || d.val !== "solo perito")
+    && Object.keys(OPZ).every(k => !F[k] || OPZ[k][2](d, F[k])) && QUICK.every(x => !Q.has(x[0]) || x[2](d))
+    && (!AREA || !map || (d.lat != null && map.getBounds().contains([d.lat, d.lon])))
+    && (!q || q.split(/\s+/).every(w => cercabile(d).includes(w) || eff(d).note.toLowerCase().includes(w)));
+}
+function filtriAttivi() {   // [chiave, etichetta]: diventano i gettoni sopra l'elenco
+  const a = [];
+  if (F.reg) a.push(["reg", F.reg]); if (F.prov) a.push(["prov", F.prov]); if (F.cmax) a.push(["cmax", "fino a " + keur(+F.cmax)]); if (F.pmin) a.push(["pmin", `da ${F.pmin} punti`]); if (F.omi) a.push(["omi", "con superficie nota"]);
+  for (const k in OPZ) if (F[k]) { const o = OPZ[k][1].find(x => x[0] === F[k]); a.push([k, `${OPZ[k][0]}: ${o ? o[1].toLowerCase() : "ribassate"}`]); }
+  QUICK.forEach(x => Q.has(x[0]) && a.push(["#" + x[0], x[1]]));
+  if (AREA) a.push(["area", "area della mappa"]);
+  return a;
+}
+function togliFiltro(k) { if (k === "area") AREA = false; else if (k[0] === "#") Q.delete(k.slice(1)); else { delete F[k]; if (k === "reg") delete F.prov; } filtra(); }
+function azzera() { F = F.ord ? {ord: F.ord} : {}; Q.clear(); AREA = false; $("#q").value = ""; filtra(); }
+function filtra(fit = true) { LS.set("as-filtri", F); LS.set("as-quick", [...Q]); render(fit && !AREA); }
+
+// ---------- elenco ----------
+const img = (u, w) => `https://wsrv.nl/?url=${encodeURIComponent(u)}&w=${w}&output=jpg&q=78`;
+const iniziali = s => (s || "?").split(/[\s'-]+/).filter(w => w.length > 2 || /^[A-Z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
+// Mini grafico: sopra quanto spendi in tutto, sotto la forbice del valore. Se la forbice sta a destra della barra, ci guadagni.
+function mini(v) {
+  const t = Math.max(v.hi, v.cf) * 1.02, w = x => (100 * x / t).toFixed(1) + "%";
+  return `<span class="mini" aria-hidden="true"><i class="co" style="width:${w(v.cf)}"></i><i class="va" style="left:${w(v.lo)};width:${w(v.hi - v.lo)}"></i><i class="me" style="left:${w(v.valore)}"></i></span>`;
+}
+function riga(d) {
+  const v = V(d), e = eff(d), f = fascia(d, v), tg = [];
+  if (NEW.has(d.k) && !e.visto) tg.push('<b class="t n">Nuovo</b>');
+  if (d.vinc) tg.push(`<b class="t r">${esc(d.vinc)}</b>`);
+  if (e.st && e.st !== "scartato") tg.push(`<b class="t n">${esc(e.st)}</b>`);
+  if (potenziale(d, v)) tg.push(`<b class="t p">da verificare, può arrivare a ${Math.round(v.pot)}</b>`);
+  if (d.occ.startsWith("occ")) tg.push('<b class="t">occupato</b>');
+  if (pmDi(d)) tg.push('<b class="t g">prezzo verificato</b>');
+  return `<article class="riga${d.k === SEL ? " sel" : ""}${e.visto ? " visto" : ""}" data-k="${esc(d.k)}" tabindex="0">
+  <span class="cop">${esc(iniziali(d.com))}${d.f0 ? `<img loading="lazy" decoding="async" src="${img(d.f0, 240)}" alt="" onerror="this.remove()">` : ""}</span>
+  <span class="corpo"><span class="tit">${esc(d.com)} <small>${esc(d.prov)}</small></span>
+  <span class="meta">${d.mq ? Math.round(d.mq) + " mq" : "senza mq"} · ${(d.nprec || 0) + 1}ª asta · <span class="${urg(d)}">${quando(d).replace("scade ", "").replace("termine passato", "scaduta")}</span></span>
+  ${mini(v)}<span class="cifre"><span>costa <b>${keur(v.cf)}</b></span><span>vale <b>${keur(v.valore)}</b></span><span class="${v.marg >= 0 ? "g" : "r"}">${piu(v.marg)}<span class="net"> netti</span></span></span>
+  ${tg.length ? `<span class="tags">${tg.join("")}</span>` : ""}</span>
+  <span class="lato"><span class="voto ${f[2]}"><b>${Math.round(v.p)}</b><small>${f[1]}</small></span><button class="stella${e.fav ? " on" : ""}" data-a="fav" aria-pressed="${e.fav}" aria-label="Preferito">${e.fav ? "★" : "☆"}</button></span></article>`;
+}
+let io = null;
+function altri() {
+  const p = LIST.slice(SHOWN, SHOWN + 40); SHOWN += p.length; $(".coda")?.remove();
+  $("#list").insertAdjacentHTML("beforeend", p.map(riga).join("") + (SHOWN < LIST.length ? '<div class="coda"></div>' : ""));
+  const s = $(".coda"); if (s) { io = io || new IntersectionObserver(en => en[0].isIntersecting && altri(), {root: null, rootMargin: "800px"}); io.disconnect(); io.observe(s); }
+}
+function render(fit) {
+  const vis = SEZ === "preferiti" ? "preferiti" : STATO, ord = ORD.find(o => o[0] === F.ord) || ORD[0];
+  LIST = D.filter(d => inStato(d, vis) && passa(d)).map(d => [ord[2](d, V(d)), d]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  SHOWN = 0; $("#list").innerHTML = ""; $("#list").scrollTop = 0;
+  if (LIST.length) altri();
+  else $("#list").innerHTML = `<div class="vuoto"><p>${SEZ === "preferiti" ? "Nessun preferito. Tocca la stella su un lotto per tenerlo qui." : filtriAttivi().length || F.q ? "Nessun lotto con questi filtri." : STATO === "davedere" ? "Li hai visti tutti." : "Nessun lotto qui."}</p>${filtriAttivi().length || F.q ? '<button class="btn" data-azz>Togli i filtri</button>' : ""}</div>`;
+  testata(); disegnaMappa(fit);
+}
+function testata() {
+  const n = {}; for (const s of STATI) n[s[0]] = 0; let pref = 0;
+  for (const d of D) { for (const s of STATI) if (inStato(d, s[0])) n[s[0]]++; if (inStato(d, "preferiti")) pref++; }
+  $("#stati").hidden = SEZ !== "lotti";
+  $("#stati").innerHTML = STATI.filter(s => n[s[0]] || s[0] === STATO || s[0] === "tutti").map(s => `<button role="tab" data-s="${s[0]}" aria-selected="${s[0] === STATO}">${s[1]} <small>${num(n[s[0]])}</small></button>`).join("");
+  const a = filtriAttivi(); $("#filtBtn b").textContent = a.length || "";
+  $("#attivi").innerHTML = a.map(([k, t]) => `<button data-t="${esc(k)}" aria-label="Togli il filtro ${esc(t)}">${esc(t)} ✕</button>`).join("") + (a.length > 1 ? '<button class="lk" data-azz>Togli tutti</button>' : "");
+  $("#quanti").innerHTML = `${num(LIST.length)} ${LIST.length === 1 ? "lotto" : "lotti"}` + (SEZ === "preferiti" && LIST.some(d => d.lat != null) ? ' · <button class="lk" id="giro">Giro sopralluoghi</button>' : "");
+  $("#ord").value = F.ord || "p";
+  const c = {preferiti: pref, scad: inScadenza().length, cmp: CMP.length};
+  $$("#nav button, #tabbar button").forEach(b => { const x = b.querySelector("b"); if (x) x.textContent = c[b.dataset.v] || ""; b.setAttribute("aria-current", b.dataset.v === "mappa" ? $("#app").dataset.pane === "map" : b.dataset.v === SEZ && $("#app").dataset.pane !== "map"); });
+}
+const rigaEl = k => document.querySelector(`.riga[data-k="${CSS.escape(k)}"]`);
+function aggiorna(k) {   // dopo una scelta: riga, segnaposto, numeri. La riga resta dov'e' finche' non cambi vista
+  const el = rigaEl(k); if (el) el.outerHTML = riga(BYK[k]);
+  if (markers[k]) markers[k].setStyle(stile(BYK[k]));
+  testata();
 }
 
 // ---------- mappa ----------
-let PAL = ["#5c5c64", "#7c4a50", "#b0303b", "#D00000"], LINEA = "#0E0E10", INK = "#F3F3F4";
-function leggiTema() { const cs = getComputedStyle(document.documentElement), g = v => cs.getPropertyValue(v).trim();
-  PAL = [g("--s1"), g("--s2"), g("--s3"), g("--s4")]; LINEA = g("--bg"); INK = g("--ink"); legenda(); }
-const colore = p => p >= 70 ? PAL[3] : p >= 55 ? PAL[2] : p >= 40 ? PAL[1] : PAL[0];
-let legEl = null;
-function legenda() { if (legEl) legEl.innerHTML = `<i style="background:${PAL[3]}"></i>70+<i style="background:${PAL[2]}"></i>55-69<i style="background:${PAL[1]}"></i>40-54<i style="background:${PAL[0]}"></i>&lt;40`; }
-function initMap() {
-  if (!window.L) { $("#map").innerHTML = '<p class="empty">Mappa non disponibile.</p>'; return; }
-  map = L.map("map", {preferCanvas: true, renderer: L.canvas({tolerance: 10}), attributionControl: false, zoomSnap: .5}).setView([45.4, 9.6], 7);
-  // Mappa OpenStreetMap (gratuita, senza chiave); il colore lo da' il tema (un solo filtro su tutto il livello, non tessera per tessera).
-  // keepBuffer basso e niente aggiornamenti durante lo zoom: molta meno memoria sul tablet.
+let map = null, layer = null, markers = {}, PAL = [], SFONDO = "#000", INK = "#fff", leg = null;
+const colore = d => { const f = fascia(d)[2]; return f === "a" ? PAL[3] : f === "b" ? PAL[2] : f === "c" ? PAL[1] : PAL[0]; };
+const stile = d => { const sel = d.k === SEL, e = eff(d); return {radius: sel ? 13 : {a: 9, b: 7.5, c: 6}[fascia(d)[2]] || 4.5, color: sel || e.fav ? INK : SFONDO, weight: sel ? 3 : e.fav ? 2.5 : 1.5, fillColor: colore(d), fillOpacity: e.visto ? .4 : .95}; };
+function creaMappa() {
+  if (!window.L) { $("#map").innerHTML = '<p class="vuoto">Mappa non disponibile.</p>'; return; }
+  map = L.map("map", {preferCanvas: true, renderer: L.canvas({tolerance: 10}), attributionControl: false, zoomSnap: .5, zoomControl: false}).setView([45.4, 9.6], 7);
+  L.control.zoom({position: "bottomright"}).addTo(map);
+  // keepBuffer basso e niente aggiornamenti durante lo zoom: molta meno memoria sul tablet
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, keepBuffer: 1, updateWhenZooming: false, updateWhenIdle: true}).addTo(map);
   L.control.attribution({prefix: false}).addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>').addTo(map);
-  const Leg = L.Control.extend({onAdd() { legEl = L.DomUtil.create("div", "legend"); legenda(); return legEl; }});
-  new Leg({position: "bottomleft"}).addTo(map);
+  const C = L.Control.extend({onAdd() { leg = L.DomUtil.create("div", "legenda"); return leg; }}); new C({position: "bottomleft"}).addTo(map);
   layer = L.layerGroup().addTo(map);
+  map.on("moveend", () => { if (AREA) render(false); });
 }
-function stile(d) {
-  const e = eff(d), c = e.st === "scartato" ? PAL[0] : colore(V(d).p || 0), sel = d.k === SEL;
-  return {radius: sel ? 14 : e.fav ? 12 : d.sl ? 10 : 8, color: sel || e.fav ? INK : d.vinc ? "#f2705c" : LINEA, weight: sel ? 4 : e.fav ? 3 : d.vinc ? 2.5 : 1.5, fillColor: c, fillOpacity: e.visto ? .45 : .92};
-}
-function marker(d) {
-  let m = markers[d.k];
-  if (!m) {
-    m = L.circleMarker([d.lat, d.lon], stile(d));
-    m.bindTooltip(() => { const v = V(d); return `<b>${esc(d.com)}</b><br>${v.p ?? ""} punti · costo ${keur(v.costo)} · sconto ${pct(v.sconto)}${d.vinc ? `<br><span style="color:var(--bad)">${esc(d.vinc)}</span>` : ""}`; }, {direction: "top", offset: [0, -8]});
-    m.on("click", ev => { L.DomEvent.stop(ev); apri(d.k, true); });
-    m._k = d.k;
-    markers[d.k] = m;
-  } else m.setStyle(stile(d));
-  return m;
-}
-function drawMap() {
+function disegnaMappa(fit) {
   if (!layer) return;
   const keep = new Set(), pts = [];
-  for (const d of LIST) { if (d.lat == null) continue; keep.add(d.k); const m = marker(d); if (!layer.hasLayer(m)) layer.addLayer(m); pts.push([d.lat, d.lon]); }
-  layer.eachLayer(m => { if (!keep.has(m._k)) layer.removeLayer(m); });
-  if (fitNext && pts.length) {
-    const q = (v, f) => { v = v.slice().sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(f * (v.length - 1)))]; };
-    const la = pts.map(p => p[0]), lo = pts.map(p => p[1]), t = pts.length > 20 ? .02 : 0;
-    map.fitBounds([[q(la, t), q(lo, t)], [q(la, 1 - t), q(lo, 1 - t)]], {padding: [24, 24], maxZoom: 13});
+  for (const d of [...LIST].sort((a, b) => V(a).p - V(b).p)) {   // i migliori disegnati sopra gli altri
+    if (d.lat == null) continue;
+    keep.add(d.k); pts.push([d.lat, d.lon]);
+    let m = markers[d.k];
+    if (m) m.setStyle(stile(d));
+    else {
+      m = markers[d.k] = L.circleMarker([d.lat, d.lon], stile(d)); m._k = d.k;
+      m.bindTooltip(() => { const v = V(d); return `<b>${esc(d.com)}</b><br>${Math.round(v.p)} punti, costa ${keur(v.cf)}, vale ${keur(v.valore)}`; }, {direction: "top", offset: [0, -8]});
+      m.on("click", ev => { L.DomEvent.stop(ev); apri(d.k); });
+    }
+    if (!layer.hasLayer(m)) layer.addLayer(m); else m.bringToFront();
   }
-  fitNext = false;
+  layer.eachLayer(m => keep.has(m._k) || layer.removeLayer(m));
+  if (fit && pts.length) {   // inquadra il 96% dei lotti: pochi punti lontani non rimpiccioliscono tutto
+    const q = (i, f) => { const a = pts.map(p => p[i]).sort((x, y) => x - y); return a[Math.floor(f * (a.length - 1))]; }, t = pts.length > 20 ? .02 : 0;
+    inquadra = [[q(0, t), q(1, t)], [q(0, 1 - t), q(1, 1 - t)]]; mappaPronta();
+  }
 }
+let inquadra = null;
+function mappaPronta() {   // la mappa va misurata solo quando si vede
+  if (!map || !$("#map").offsetWidth) return;
+  map.invalidateSize({animate: false});
+  if (inquadra) { map.fitBounds(inquadra, {padding: [28, 28], maxZoom: 13, animate: false}); inquadra = null; }
+}
+$("#area").onclick = () => { AREA = !AREA; render(false); $("#area").setAttribute("aria-pressed", AREA); };
 
-// ---------- lista ----------
-const val = id => $("#" + id).value;
-function filtrati() {
-  const q = val("q").trim().toLowerCase(), r = val("reg"), pv = val("prov"), cm = +val("cmax") || 0, pm = +val("pmin") || 0,
-    co = val("conc"), lq = +val("liqf") || 0, om = $("#omi").checked, maxM = [0, 6, 9, 12][lq], lc = val("locf"), rd = val("roundf");
-  const qf = QUICK.filter(x => Q.has(x[0])).map(x => x[2]);
-  return D.filter(d => { const v = V(d); return inView(d, VIEW) && (!r || d.reg === r) && (!pv || d.prov === pv) && (!cm || (v.costo != null && v.costo <= cm))
-    && (v.p || 0) >= pm && (!co || d.conc === co) && (!om || d.val === "OMI") && qf.every(f => f(d))
-    && (!rd || (rd === "r" ? (d.nprec || 0) >= 1 : rd === "4" ? (d.nprec || 0) >= 3 : (d.nprec || 0) + 1 === +rd))
-    && (!lc || (d.loc && (lc === "vac" ? d.loc.tipi.length : d.loc.tipi.includes(lc))))
-    && (!maxM || (d.liq && d.liq.mesi_max <= maxM))
-    && (!q || (d._t || (d._t = [d.com, d.ind, d.id, d.note, d.prov, d.reg, d.vinc].join(" ").toLowerCase())).includes(q) || (eff(d).note || "").toLowerCase().includes(q)); });
+// ---------- scheda ----------
+const SCHEDE = {};
+async function dettagli(d) {   // scheda completa: caricata solo quando serve (det/NN.json)
+  if (d._det) return d;
+  const b = d.id % NB;
+  const x = window.SCHEDE ? window.SCHEDE[b] : await (SCHEDE[b] = SCHEDE[b] || fetch(`det/${b}.json`).then(r => r.json()).catch(() => { delete SCHEDE[b]; return null; }));
+  for (const k of ["probl", "pro", "contro", "cont", "mot", "leggi", "foto", "storia", "inc", "concm"]) d[k] = d[k] || [];
+  d.imm = d.imm || {};
+  if (x) { Object.assign(d, x[d.k] || {}); d._det = true; }
+  return d;
 }
-function ordina(a) {
-  const f = {p: d => -(d.p || 0), sconto: d => -(d.sconto ?? -9), costo: d => d.costo ?? 1e12, gg: d => d.gg ?? 1e9,
-    marg: d => -(d.marg ?? -1e12), rend: d => -(d.rend ?? -9), liq: d => d.liq ? d.liq.mesi_max : 99}[val("ord")];
-  const k = d => f(V(d));
-  return a.sort((x, y) => k(x) - k(y));
+const sez = (t, h, n) => `<section class="sez"><h3>${t}${n ? ` <small>${n}</small>` : ""}</h3>${h}</section>`;
+const tr = (k, v, f, c) => `<tr${c ? ` class="${c}"` : ""}><th>${k}${f ? `<small>${f}</small>` : ""}</th><td>${v}</td></tr>`;
+
+// Grafico della decisione: spesa totale contro forbice del valore, con il punto di pareggio
+function grafico(d, r) {
+  const t = Math.max(r.hi, r.cf, r.pari) * 1.06, w = x => (100 * Math.max(0, x) / t).toFixed(2) + "%", pp = Math.min(r.hi, Math.max(r.lo, r.pari));
+  const est = !pmDi(d) && r.O && r.E ? [["OMI", r.O], ["perito", r.E]].filter(x => x[1] < t) : [];
+  return `<div class="graf" role="img" aria-label="Spendi ${eur(r.cf)} in tutto. Il valore sta tra ${eur(r.lo)} e ${eur(r.hi)}, più probabile ${eur(r.valore)}. Vai in pari se rivendi a ${eur(r.pari)}.">
+  <div class="rg"><span class="et">Spendi</span><div class="bn"><i class="as" style="width:${w(r.P)}" title="Asta ${eur(r.P)}"></i><i class="al" style="left:${w(r.P)};width:${w(r.cf - r.P)}" title="Imposte, spese e tenuta ${eur(r.cf - r.P)}"></i><b style="left:${w(r.cf)}">${keur(r.cf)}</b></div></div>
+  <div class="rg v"><span class="et">Vale</span><div class="bn">${r.pari > r.lo ? `<i class="ko" style="left:${w(r.lo)};width:${w(pp - r.lo)}" title="Qui ci perdi"></i>` : ""}${r.pari < r.hi ? `<i class="ok" style="left:${w(pp)};width:${w(r.hi - pp)}" title="Qui ci guadagni"></i>` : ""}<i class="me" style="left:${w(r.valore)}"></i>
+  ${est.map(x => `<i class="pt" style="left:${w(x[1])}" title="Secondo ${x[0]}: ${eur(x[1])}"></i>`).join("")}${!est.length ? "" : est.length > 1 && Math.abs(est[0][1] - est[1][1]) / t < .16 ? `<em style="left:${w((est[0][1] + est[1][1]) / 2)}">OMI, perito</em>` : est.map(x => `<em style="left:${w(x[1])}">${x[0]}</em>`).join("")}<b style="left:${w(r.valore)}">${keur(r.valore)}</b><u style="left:${w(r.pari)}"></u></div></div>
+  <p>${est.length ? est.map(x => `Secondo ${x[0] === "OMI" ? "l'OMI" : "il perito"} ${keur(x[1])}. `).join("") : ""}In pari se rivendi a <b>${keur(r.pari)}</b>. Forbice del valore: ${keur(r.lo)} – ${keur(r.hi)}.</p></div>`;
 }
-const LOCN = {mare: "mare", lago: "lago", montagna: "montagna"};
-const img = (u, w) => `https://wsrv.nl/?url=${encodeURIComponent(u)}&w=${w}&output=jpg&q=78`;
-const mono = s => (s || "?").split(/[\s'-]+/).filter(w => w.length > 2 || /^[A-Z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
-function due(d) {
-  if (d.gg == null) return "";
-  const t = d.gg < 0 ? "termine passato" : d.gg === 0 ? "termine oggi" : d.gg === 1 ? "termine domani" : `termine fra ${d.gg} gg`;
-  return `<span class="due${d.gg <= 7 ? " u" : d.gg <= 14 ? " w" : ""}">${t}</span>`;
+function banco(d) {   // la tua offerta: tutto si ricalcola mentre muovi il cursore
+  const v = V(d), passo = d.ril && d.ril <= 5000 ? Math.max(100, d.ril) : 500, lo = d.om, hi = Math.ceil(Math.max(d.pb || 0, v.max, d.aggx || 0, d.om * 1.6) * 1.1 / passo) * passo;
+  const P = prezzo(d);
+  const b = [["Minima", d.om], ["Prezzo probabile", Math.max(d.om, Math.round(v.P / 100) * 100)]].concat(v.max >= d.om ? [["Il tuo massimo", v.max]] : []);
+  return `<div class="banco"><div class="off"><label for="cur">Se la prendi a</label><output id="offv">${eur(P)}</output></div>
+  <input type="range" id="cur" min="${lo}" max="${hi}" step="${Math.max(1, Math.round((hi - lo) / 300 / 100) * 100)}" value="${P}">
+  <div class="salti">${b.map(([t, x]) => `<button data-a="vai" data-v="${x}">${t} <b>${keur(x)}</b></button>`).join("")}</div>
+  <div id="esito"></div></div>`;
 }
-// barra del prezzo: tutto quello che paghi (asta, imposte, spese, IMU e condominio, lavori se li scegli, vendita e tasse)
-// contro il valore di mercato; quello che avanza e' il margine netto
-function vbar(d) {
-  const r = d.R;
-  if (r && r.valore) {
-    const segs = [["a", "asta", d.vm.P], ["i", "imposte", r.imp], ["s", "spese e arretrati", r.spese], ["h", "IMU, condominio, utenze", r.det],
-      ["l", "lavori", r.lv], ["t", "vendita e tasse", r.cvend + r.tasse]].filter(x => x[2] > 0);
-    const uscite = segs.reduce((t, x) => t + x[2], 0), tot = Math.max(r.valore, uscite), w = v => (100 * v / tot).toFixed(2) + "%";
-    const g = r.marg;
-    const tip = segs.map(x => `${x[1]} ${eur(x[2])}`).join(" · ") + ` · valore ${eur(r.valore)} · margine netto ${eur(g)}`;
-    return `<div class="vbar" title="${esc(tip)}">
-    <div class="tr">${segs.map(x => `<i class="${x[0]}" style="width:${w(x[2])}"></i>`).join("")}${g > 0 ? `<i class="g" style="width:${w(g)}"></i>` : ""}</div>
-    <div class="vl"><span>costo <b>${keur(r.cf)}</b> tutto compreso${LAV ? " · lavori inclusi" : ""}</span><span>${LAV ? "rinnovato" : d.pmOn ? "valore (tuo prezzo)" : "valore com'è"} <b>${keur(r.valore)}</b> <span class="${g >= 0 ? "gd" : "bd"}">${g >= 0 ? "+" : ""}${keur(g)} netti</span></span></div>
-    <div class="vk">${segs.map(x => `<span><i class="${x[0]}"></i>${x[1]} ${keur(x[2])}</span>`).join("")}</div></div>`;
+function esito(d, P) {
+  const r = conto(d, P), t = (k, v, c) => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ""}>${v}</dd></div>`;
+  $("#offv").textContent = eur(P);
+  const c = $("#cur"); c.style.setProperty("--x", (100 * (P - c.min) / (c.max - c.min || 1)).toFixed(1) + "%");
+  $("#esito").innerHTML = `${grafico(d, r)}<dl class="cif">${t("Guadagno netto", eur(r.marg), r.marg >= 0 ? "g" : "r")}${t("Guadagni almeno il 20%", prob(r.p20))}${t("Ci perdi", prob(r.perdi), r.perdi > .25 ? "r" : "")}${t("Vinci fermandoti qui", prob(r.vinciCon(P)))}</dl>`;
+}
+function giudizio(d, v) {
+  if (bloccato(d)) return `Chi compra non entra in casa: c'è ${esc(d.vinc)} opponibile. Il punteggio è limitato a 30.`;
+  if (!v.max || v.max < d.om) return `Al prezzo minimo è già cara: per guadagnare almeno il 20% ${v.max ? `dovresti pagarla ${eur(v.max)}, sotto l'offerta minima` : "non c'è un prezzo che funzioni"}.`;
+  return `Conviene offrire <b>fino a ${eur(v.max)}</b>${v.max === v.pma && v.pma > v.pmf ? " se la affitti" : ""}. Fermandoti lì vinci ${Math.round(v.vinci * 100)} volte su 100.`;
+}
+// Cosa controllare prima: ogni verifica e' ordinata per quanto puo' spostare il punteggio
+function verifiche(d) {
+  const v = V(d), o = opz(d), p = (vm, x = {}) => Valuta.calcola({...d.vm, ...vm}, PAR, {...o, ...x}).p, out = [];
+  const add = (t, h, a, b, peso = 0) => out.push({t, h, a: Math.min(a, b), b: Math.max(a, b), s: peso + Math.abs(a - b)});
+  const I = d.imm;
+  if (d.vinc) add(`Leggi in perizia: ${esc(d.vinc)}`, `${d.vincd && d.vincd.e ? `<q>${esc(d.vincd.e)}</q> <small>${esc(d.vincd.f)}</small><br>` : ""}${bloccato(d) ? "Controlla se è stato trascritto prima del pignoramento e quanto dura. Se non è opponibile, il lotto torna in gioco." : "Il contratto resta valido dopo l'asta: per rivendere libero aspetti la scadenza (nel conto ci sono 36 mesi in più)."}`, v.p, v.p, 200);
+  if (!d.mq) add("Trova la superficie nella perizia", "Senza metri quadri il valore è solo quello del perito. Cerca la superficie commerciale e confronta il prezzo al metro con gli annunci." + (d.flag ? "" : ` ${d.vm.ct ? `<button class="btn" data-a="vf">${vfDi(d) ? "Rimetti il limite" : "Ho verificato, il valore torna"}</button>` : ""}`), v.p, d.flag ? v.p : Valuta.calcola(d.vm, PAR, {...o, verificato: true}).p, 40);
+  else {
+    if (!pmDi(d)) {
+      const solo = d.vm.E ? p({B: null, PL: null, mq: null}) : v.p, omi = d.vm.B ? p({}, {soloOmi: true}) : v.p;
+      add("Controlla i prezzi sugli annunci", prezzoForm(d), solo, omi, v.gap > 1.8 || v.gap < .55 ? 10 : 2);
+    }
+    if (d.vm.dq) add("Conferma la superficie", esc(d.vm.dq[0].toUpperCase() + d.vm.dq.slice(1)) + `. Nel conto: ${Math.round(d.mq)} mq.`, p({mq: d.vm.mq * .8}), p({mq: d.vm.mq * 1.15}));
+    if (!sfDi(d)) add(d.nf ? "Guarda le foto e scegli lo stato" : "Scopri in che stato è", statoForm(d), p({}, {voto: PAR.liv["da ristrutturare"]}), p({}, {voto: PAR.liv.buono}), d.nf && !I.stato ? 3 : 0);
   }
-  if (d.stima && d.agg) {
-    const tot = Math.max(d.stima, d.agg), w = v => (100 * v / tot).toFixed(2) + "%";
-    return `<div class="vbar"><div class="tr"><i class="a" style="width:${w(d.agg)}"></i>${d.stima > d.agg ? `<i class="g" style="width:${w(d.stima - d.agg)}"></i>` : ""}</div>
-    <div class="vl"><span>asta attesa <b>${keur(d.agg)}</b></span><span>stima del perito <b>${keur(d.stima)}</b> · superficie non trovata</span></div></div>`;
-  }
-  return "";
+  if (d.occ.startsWith("occ") || (I.occupazione_perizia && I.occupazione_perizia.v.startsWith("occ"))) add("Chiedi al custode chi ci abita", "Con quale titolo e quando esce. Nel conto ci sono 6 mesi in più per liberarla.", p({mx: 18}), p({mx: 0}), 2);
+  const lib = Valuta.calcola(d.vm, PAR, {...o, verificato: true}).p, vf = d.vm.ct ? `<button class="btn" data-a="vf">${vfDi(d) ? "Rimetti il limite" : "Ho verificato, è a posto"}</button>` : "";
+  if (d.flag) add("Leggi il punto segnalato in perizia", `<p>${esc(d.flag)}</p>${I.abuso ? `<q>${esc(I.abuso.e)}</q>` : ""}${vf}`, v.p, lib, fermo(d) ? 60 : 15);
+  else if (I.conf_urbanistica && I.conf_urbanistica.v === "difforme" && !I.costo_regolarizzazione) add("Fatti dire quanto costa la sanatoria", `Difformità urbanistica (${esc(I.conf_urbanistica.f)}). Nel conto: ${eur(d.vm.sa)}.`, p({sa: 12000}), p({sa: 1000}));
+  return out.sort((a, b) => b.s - a.s).slice(0, 4);
 }
-function card(d0) {
-  const d = V(d0), e = eff(d0), p = d.p || 0, sc = p >= 70 ? "s3" : p >= 55 ? "s2" : "s1", tg = [];
-  if (NEW.has(d.k)) tg.push('<span class="pill new">nuovo</span>');
-  if (d.vinc) tg.push(`<span class="pill vin">⚠ ${esc(d.vinc)}</span>`);
-  if (e.st && e.st !== "scartato") tg.push(`<span class="pill fav">${esc(e.st)}</span>`);
-  if (d.sl) tg.push('<span class="pill">shortlist</span>');
-  if (d.loc) d.loc.tipi.forEach(t => tg.push(`<span class="pill loc">${LOCN[t]}</span>`));
-  if (d.sfOn) tg.push(`<span class="pill fav">stato tuo: ${esc(d.lav)}</span>`);
-  if (d.pmOn) tg.push('<span class="pill ok">prezzo verificato</span>');
-  if (d.anom && !d.pmOn) tg.push('<span class="pill red">prezzo anomalo: verifica mq e diritto</span>');
-  if (d.liq) tg.push(`<span class="pill ${["poco liquido", "illiquido"].includes(d.liq.classe) ? "red" : ""}">rivendita ${d.liq.mesi_min}-${d.liq.mesi_max} mesi</span>`);
-  tg.push(`<span class="pill ${d.conc === "alta" ? "red" : d.conc === "bassa" ? "ok" : ""}">concorrenza ${esc(d.conc || "n.d.")}</span>`);
-  if (d.occ && d.occ !== "n.d.") tg.push(`<span class="pill ${d.occ.startsWith("occ") ? "red" : "ok"}">${esc(d.occ)}</span>`);
-  if (d.dv) tg.push('<span class="pill red">da verificare</span>');
-  if (d.perizia) tg.push(`<span class="pill">perizia letta${d.nl ? " · da rivedere" : ""}</span>`);
-  if (e.ck.length) tg.push(`<span class="pill ${e.ck.length === CK.length ? "ok" : "fav"}">checklist ${e.ck.length}/${CK.length}</span>`);
-  const b = (a, t, on, cls = "") => `<button data-a="${a}" class="${cls}${on ? " on" : ""}">${t}</button>`;
-  const cov = d.f0 ? `<img loading="lazy" decoding="async" src="${img(d.f0, 240)}" alt="" onerror="this.remove()">` : "";
-  const ncls = v => v == null ? "" : v > 0 ? " up" : " dn";
-  const quarto = d.marg != null ? `<div><span class="k">Margine netto</span><span class="v${ncls(d.marg)}">${keur(d.marg)}</span></div>`
-    : `<div><span class="k">Stima perito</span><span class="v">${keur(d.stima)}</span></div>`;
-  return `<article class="c${e.visto ? " visto" : ""}${e.st === "scartato" ? " scart" : ""}${d.k === SEL ? " sel" : ""}${d.vinc ? " vinc" : ""}" data-k="${esc(d.k)}">
-  <div class="hd"><div class="cov"><div class="mono">${esc(mono(d.com))}</div>${cov}<div class="ring ${sc}" style="--p:${Math.round(p)}"><b>${Math.round(p)}</b></div></div>
-  <div class="tt"><div class="meta"><span>${(d.nprec || 0) + 1}ª asta${d.rib > 0.05 ? " · −" + Math.round(d.rib * 100) + "%" : ""}</span><span>${esc(dt(d.asta))}</span>${d.nf ? `<span>${d.nf} foto</span>` : ""}${due(d)}</div>
-  <div class="t">${e.fav ? "★ " : ""}${esc(d.com)}<span class="pv">${esc(d.prov)}</span></div>
-  <div class="addr">${esc(d.ind || "indirizzo non indicato")}${d.mq ? " · " + Math.round(d.mq) + " mq" : ""}</div></div></div>
-  ${vbar(d)}
-  <div class="nums"><div><span class="k">Offerta minima</span><span class="v">${keur(d.om)}</span></div><div><span class="k">Costo totale</span><span class="v">${keur(d.costo)}</span></div>
-  <div><span class="k">Sconto mercato</span><span class="v${ncls(d.sconto)}">${pct(d.sconto)}</span></div>${quarto}</div>
-  <div class="tags">${tg.join("")}</div>
-  <div class="acts">${b("pc", "Pro e contro")}${b("fav", e.fav ? "★ Preferito" : "☆ Preferito", e.fav)}${b("sopralluogo", "Sopralluogo", e.st === "sopralluogo")}${b("offerta", "Offerta", e.st === "offerta")}
-  ${b("cmp", CMP.includes(d.k) ? "⇄ In confronto" : "⇄ Confronta", CMP.includes(d.k))}
-  ${e.st === "scartato" ? b("rimetti", "Rimetti in lista") : b("scartato", "Scarta")}${b("visto", e.visto ? "✓✓ Visto" : "✓✓ Segna visto", e.visto, "vis")}</div>
-  <div class="slot"></div></article>`;
+const pmForm = d => { const pm = pmDi(d); return `<form class="pm" data-f="pm"><label>€/mq chiesti per case simili in buono stato<input type="number" inputmode="numeric" min="200" max="20000" step="10" value="${pm || ""}" placeholder="${d.vm.B ? Math.round(d.vm.B / 10) * 10 : "2000"}"></label><button class="btn pr">Ricalcola</button>${pm ? '<button type="button" class="btn" data-a="pmdel">Torna alla stima</button>' : ""}</form>`; };
+const slug = x => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const link = (u, t) => `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
+function prezzoForm(d) {
+  const c = slug(d.com), mq = d.mq ? `&superficieMinima=${Math.round(d.mq * .7)}&superficieMassima=${Math.round(d.mq * 1.3)}` : "", pm = pmDi(d);
+  return `<p>${pm ? `Usi il tuo prezzo: ${num(pm)} €/mq, meno ${Math.round(PAR.tt * 100)}% di trattativa.` : `${d.vm.B ? `Per l'OMI una casa così in buono stato vale ${num(d.vm.B)} €/mq` : "OMI non disponibile"}${d.eperito ? `, il perito la stima ${num(d.eperito)} €/mq com'è` : ""}.`}</p>
+  <div class="lks">${link(`https://www.immobiliare.it/vendita-case/${c}/?criterio=rilevanza${mq}`, "Immobiliare.it")}${link(`https://www.idealista.it/vendita-case/${c}/`, "Idealista")}${link(`https://www.immobiliare.it/mercato-immobiliare/${slug(d.reg)}/${c}/`, "Prezzi del comune")}${link(`https://www.google.com/search?q=${encodeURIComponent(`case in vendita ${d.com} ${d.ind || ""} ${d.mq ? Math.round(d.mq) + " mq" : ""}`)}`, "Google")}</div>${pmForm(d)}`;
 }
-function it(k, v, f, cls) { return `<div class="it ${cls || ""}"><div class="k">${k}</div><div class="v">${v}</div>${f ? `<div class="f">${esc(f)}</div>` : ""}</div>`; }
-function pres(d, k, nome) { const x = d.imm[k]; return x ? it(nome, x.v ? "sì" : "no", x.f, x.v ? "yes" : "no") : ""; }
-const opt = (nome, x, fmt = v => esc(v)) => x ? it(nome, fmt(x.v), x.f) : "";
-function procontro(d) {
-  return `<div class="pc"><div class="pro"><h4>Pro · ${d.pro.length}</h4><div class="kw">${d.pro.map(x => `<span>${esc(x)}</span>`).join("") || '<span>nessuno evidente</span>'}</div></div>
-  <div class="con"><h4>Contro · ${d.contro.length}</h4><div class="kw">${d.contro.map(x => `<span>${esc(x)}</span>`).join("") || "<span>nessuno evidente</span>"}</div></div></div>`;
+const statoForm = d => { const s = sfDi(d); return `${d.imm.stato ? `<p>La perizia dice: <b>${esc(d.imm.stato.v)}</b> <small>${esc(d.imm.stato.f)}</small></p>` : ""}<div class="scelta" role="group" aria-label="Stato dell'immobile">${LIV.map(l => `<button data-a="sf" data-v="${l}" aria-pressed="${s === l}">${l}</button>`).join("")}${s ? '<button data-a="sf" data-v="">automatico</button>' : ""}</div>`; };
+
+function tSintesi(d) {
+  const v = V(d), ver = verifiche(d);
+  return `${banco(d)}
+  ${ver.length ? sez("Controlla prima", `<ol class="ver">${ver.map((x, i) => `<li><details${i ? "" : " open"}><summary><span>${x.t}</span>${x.b - x.a >= 3 ? `<small>${Math.round(x.a)}–${Math.round(x.b)} punti</small>` : ""}</summary><div>${x.h}</div></details></li>`).join("")}</ol>`, "in ordine di quanto può cambiare il punteggio") : ""}
+  <div class="pc">${sez("A favore", `<ul>${d.pro.map(x => `<li>${esc(x)}</li>`).join("") || "<li>niente di evidente</li>"}</ul>`)}${sez("Contro", `<ul class="no">${d.contro.map(x => `<li>${esc(x)}</li>`).join("") || "<li>niente di evidente</li>"}</ul>`)}</div>
+  ${perche(d)}`;
+}
+function perche(d) {   // da dove viene il punteggio
+  const r = conto(d); if (!r.voci) return "";
+  const n = {guadagno: "Probabilità di guadagno", roi: "Resa sull'investimento", vincibile: "Probabilità di vincere", importo: "Importo del guadagno", liquidita: "Facilità di rivendita", rischio: "Assenza di rischi legali"};
+  return `<details class="piega"><summary>Da dove viene il punteggio</summary><table class="voci">${Object.keys(n).map(k => `<tr><th>${n[k]}</th><td><span class="lin"><i style="width:${(100 * r.voci[k] / PAR.w[k]).toFixed(0)}%"></i></span></td><td>${Math.round(r.voci[k])} su ${PAR.w[k]}</td></tr>`).join("")}</table>${bloccato(d) || fermo(d) ? `<p>Punteggio massimo per questo lotto: ${d.vm.cap}${fermo(d) ? ", finché non verifichi" : ""}.</p>` : ""}</details>`;
+}
+function tConto(d) {
+  const r = conto(d, prezzo(d)), vm = d.vm, alt = r.O ? conto(d, prezzo(d), !LAV) : null, o = d.omi;
+  return `<p class="nota">Conto con aggiudicazione a <b>${eur(r.P)}</b>${OFFERTA == null ? ", il prezzo più probabile" : ", la tua offerta"}, scenario «${LAV ? "con lavori" : "com'è"}».</p>
+  <table class="kv">${tr("Aggiudicazione", eur(r.P), d.conc ? "concorrenza " + esc(d.conc) : "")}${tr("Imposte d'acquisto", eur(r.imp), vm.re ? `9% sul valore catastale (rendita ${eur(vm.re)}) + 100 €` : "9% sul prezzo + 100 €, rendita non trovata")}
+  ${tr("Spese di procedura", eur(vm.sp))}${tr("Arretrati di condominio", eur(vm.ar), d.imm.arretrati_condominio ? "dalla perizia" : "stima, fino a 2 anni")}${vm.sa ? tr("Sanatoria", eur(vm.sa)) : ""}
+  ${LAV ? tr("Lavori e 20% di imprevisti", eur(r.lv)) : ""}${tr(`Tenerla ${Math.round(r.mesi)} mesi`, eur(r.det), `IMU ${eur(vm.im)} l'anno, condominio ${eur(vm.cm)} e utenze ${eur(vm.ut)} al mese`)}${tr("Spendi in tutto", eur(r.cf), "", "tot")}
+  ${tr(LAV ? "La rivendi rinnovata" : "La rivendi com'è", eur(r.valore), d.mq ? `${num(r.eur_mq)} €/mq per ${Math.round(d.mq)} mq` : "stima del perito, superficie non trovata")}${tr("Costi di vendita", eur(-r.cvend), Math.round(PAR.cv * 100) + "% del valore")}${tr("Tasse sulla plusvalenza", eur(-r.tasse), Math.round(PAR.tp * 100) + "%, se rivendi entro 5 anni")}
+  ${tr("Guadagno netto", eur(r.marg), `resa ${pct(r.roi)} sul capitale, ${pct(r.roia)} l'anno`, "tot " + (r.marg >= 0 ? "g" : "r"))}</table>
+  ${alt ? `<p class="nota">${LAV ? "Rivendendola com'è" : `Con i lavori (${keur(r.lavori)})`} il guadagno netto sarebbe ${eur(alt.marg)}, punteggio ${Math.round(alt.p)}. <button class="lk" data-a="lav">Passa a «${LAV ? "com'è" : "con lavori"}»</button></p>` : ""}
+  ${r.canone ? sez("Se la affitti", `<table class="kv">${tr("Canone probabile", eur(r.canone / 12) + " al mese")}${tr("Rendimento netto", pct(r.rend), "dopo tasse, IMU, manutenzione e un mese sfitto")}${tr("Offerta massima", r.pma ? eur(r.pma) : "nessuna", `per rendere almeno il ${Math.round(PAR.tr * 100)}%`)}</table>`) : ""}
+  ${d.mq ? sez("Prezzo al metro", `${prezzoForm(d)}<table class="kv">${o && o.min ? tr("OMI, stato normale", `${num(o.min)}–${num(o.max)} €/mq`, `${esc(o.tip || "")}, ${o.zona ? "zona " + esc(o.zona) : "media del comune"}, ${esc(o.sem || "")}`) : ""}${o && o.omin ? tr("OMI, stato ottimo", `${num(o.omin)}–${num(o.omax)} €/mq`) : ""}${d.eperito ? tr("Perito", num(d.eperito) + " €/mq") : ""}${tr("Valore usato", num(r.va / d.mq) + " €/mq com'è")}${tr("Costo tuo", num(r.cf / d.mq) + " €/mq")}</table>${d.fb && !pmDi(d) ? `<p class="nota">${esc(d.fb)}</p>` : ""}`) : ""}`;
+}
+const camp = (k, x, f) => `<div class="cp"><dt>${k}</dt><dd>${x}</dd>${f ? `<small>${esc(f)}</small>` : ""}</div>`;
+function tImmobile(d) {
+  const I = d.imm, si = [["ascensore", "Ascensore"], ["balcone", "Balcone o terrazzo"], ["box", "Box"], ["posto_auto", "Posto auto"], ["cantina", "Cantina o solaio"], ["esterno", "Giardino o cortile"]].filter(x => I[x[0]]);
+  const doc = [["occupazione_perizia", "Occupazione"], ["conf_urbanistica", "Conformità urbanistica"], ["conf_catastale", "Conformità catastale"], ["costo_regolarizzazione", "Costo per regolarizzare", eur], ["arretrati_condominio", "Arretrati di condominio", eur], ["categoria", "Categoria catastale"], ["rendita", "Rendita catastale", eur]].filter(x => I[x[0]]);
+  const segn = (n, f, e) => `<div class="prob"><b>${esc(n)}</b> <small>${esc(f)}</small><q>${esc(e)}</q></div>`;
+  return `${d.foto.length ? `<div class="gal">${d.foto.map((u, i) => `<button data-a="foto" data-v="${i}" aria-label="Foto ${i + 1}"><img loading="lazy" decoding="async" src="${img(u, 480)}" alt="" onerror="this.parentNode.remove()"></button>`).join("")}</div>` : `<p class="nota">Nessuna foto sul PVP. Chiedile al custode dalla scheda «Asta».</p>`}
+  ${sez("Stato", statoForm(d) + `<p class="nota">Lavori stimati ${eur(conto(d).lavori)} con il 20% di imprevisti${sfDi(d) ? ", con lo stato scelto da te" : d.lavw ? ` (${esc(d.lavw)})` : ""}.${LAV ? "" : " Entrano nel conto solo se scegli «Con lavori»."}</p>`)}
+  ${sez("Caratteristiche", `<dl class="grid">${d.mq ? camp("Superficie", d.mq + " mq", (d.mqf || "") + (I.mq_alt ? ". Altre letture: " + I.mq_alt.join(", ") : "")) : ""}${I.piano || d.piano_pvp ? camp("Piano", esc(I.piano ? I.piano.v : d.piano_pvp), I.piano ? I.piano.f : "PVP") : ""}${[["locali", "Locali"], ["bagni", "Bagni"], ["riscaldamento", "Riscaldamento"], ["classe_energetica", "Classe energetica"], ["anno", "Anno"]].filter(x => I[x[0]]).map(x => camp(x[1], esc(I[x[0]].v), I[x[0]].f)).join("")}${si.map(x => camp(x[1], I[x[0]].v ? "sì" : "no", I[x[0]].f)).join("")}</dl>`)}
+  ${sez("Perizia e documenti", (d.perizia ? `<dl class="grid">${doc.map(x => camp(x[1], esc((x[2] || String)(I[x[0]].v)), I[x[0]].f)).join("")}</dl>` : '<p class="nota">Perizia non ancora letta: ci pensa la prossima run.</p>') + d.probl.map(p => segn(p.n, p.f, p.e)).join("") + (I.abuso ? segn("Possibile abuso non sanabile", I.abuso.f, I.abuso.e) : "") + (d.flag ? `<div class="prob"><b>Da verificare in perizia</b><q>${esc(d.flag)}</q></div>` : "") + (d.leggi.length ? `<p class="nota">Da leggere a mano: ${d.leggi.map(esc).join(", ")}.</p>` : ""))}
+  ${d.loc ? sez("Località", `<p>${d.loc.tipi.length ? d.loc.tipi.join(", ") : "Né mare, né lago, né montagna"}. Quota ${d.loc.alt ?? "n.d."} m, costa a ${km(d.loc.mare_km)}, ${esc(d.loc.lago || "lago")} a ${km(d.loc.lago_km)}.</p>`) : ""}
+  ${d.liq ? sez("Quanto ci metti a rivenderla", `<p><b>${d.liq.mesi_min}–${d.liq.mesi_max} mesi</b>, mercato ${esc(d.liq.classe)}. ${(d.liq.motivi || []).map(esc).join(", ")}.</p>`) : ""}
+  ${sez("Descrizione del PVP", `<p class="desc">${esc(d.desc)}</p>`)}`;
 }
 function mailto(c, d) {
-  const sub = `Richiesta informazioni - ${d.trib ? "Tribunale di " + d.trib + " - " : ""}RGE ${d.rge || ""} lotto ${d.lotto || ""} - ${d.com}`;
-  const body = `Buongiorno ${c.nome || ""},\n\nsono interessato all'immobile in vendita in ${d.ind || ""}, ${d.com} (${d.prov}), procedura RGE ${d.rge || ""}, lotto ${d.lotto || ""} (annuncio PVP ${d.id}).\n\nPotrebbe gentilmente inviarmi:\n- foto aggiornate dell'immobile e delle parti comuni;\n- eventuali spese condominiali arretrate e straordinarie deliberate;\n- lo stato di occupazione e i tempi previsti per la liberazione;\n- le disponibilità per una visita.\n\nGrazie, cordiali saluti`;
-  return `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(body)}`;
+  const og = `Richiesta informazioni - ${d.trib ? "Tribunale di " + d.trib + " - " : ""}RGE ${d.rge || ""} lotto ${d.lotto || ""} - ${d.com}`;
+  const t = `Buongiorno ${c.nome || ""},\n\nsono interessato all'immobile in vendita in ${d.ind || ""}, ${d.com} (${d.prov}), procedura RGE ${d.rge || ""}, lotto ${d.lotto || ""} (annuncio PVP ${d.id}).\n\nPotrebbe gentilmente inviarmi:\n- foto aggiornate dell'immobile e delle parti comuni;\n- eventuali spese condominiali arretrate e straordinarie deliberate;\n- lo stato di occupazione e i tempi previsti per la liberazione;\n- le disponibilità per una visita.\n\nGrazie, cordiali saluti`;
+  return `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(og)}&body=${encodeURIComponent(t)}`;
 }
-const leg = (x, k, fmt, male) => x ? `<div class="it ${male(x.v) ? "no" : "yes"}"${x.e ? ` title="${esc(x.e)}"` : ""}><div class="k">${esc(k)}</div><div class="v">${esc(fmt(x.v))}</div><div class="f">${esc(x.f)}</div></div>`
-  : "";
-// Il PVP invia le foto come "file da scaricare": per vederle qui passano dal servizio pubblico di immagini wsrv.nl,
-// che le rimanda come immagini (anche ridotte, piu' leggere sul tablet).
-function fotoSec(d) {
-  const f = d.foto || [];
-  if (!f.length) return "";
-  return `<div class="sec"><h3>Foto <small>${f.length}</small></h3><div class="gal">${f.map((u, i) => `<button data-a="foto" data-i="${i}" aria-label="foto ${i + 1}"><img loading="lazy" decoding="async" src="${img(u, 480)}" alt="" onerror="this.closest('.gal').dataset.err=1;this.parentNode.remove()"></button>`).join("")}</div>
-  <p class="nota">Tocca una foto per vederla a schermo intero. Se non compaiono, sono nella <a href="${esc(d.url)}" target="_blank" rel="noopener">galleria dell'annuncio PVP</a>.</p></div>`;
+function tAsta(d) {
+  const st = d.storia.map(([t, p]) => ({t, p})).concat(d.pb ? [{t: d.asta, p: d.pb}] : []), max = Math.max(...st.map(x => x.p), 1);
+  const maps = d.mapq ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(d.mapq) : d.lat != null ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}` : null;
+  return `<table class="kv">${tr("Termine per le offerte", esc(dt(d.term)), quando(d))}${tr("Data dell'asta", esc(dt(d.asta)))}${tr("Prezzo base", eur(d.pb))}${tr("Offerta minima", eur(d.om))}${tr("Cauzione", "di solito " + eur(d.om * .1), "10% del prezzo offerto: controlla l'avviso")}${d.ril ? tr("Rilancio minimo", eur(d.ril)) : ""}${d.mod ? tr("Modalità", esc(String(d.mod).toLowerCase())) : ""}${tr("Procedura", `${esc(nome(d.trib))}, RGE ${esc(d.rge || "")}, ${/lotto/i.test(d.lotto || "") ? esc(d.lotto.toLowerCase()) : "lotto " + esc(d.lotto || "")}`)}</table>
+  <div class="lks"><button class="btn" data-a="ics">Metti in calendario</button>${link(d.url, "Annuncio PVP")}${maps ? link(maps, "Google Maps") : ""}${d.lat != null ? link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lon}`, "Street View") + '<button class="btn" data-a="mappa">Sulla mappa</button>' : ""}</div>
+  ${sez("Quanti altri offerenti", `<p>Al prezzo minimo sei l'unico ${Math.round(V(d).solo * 100)} volte su 100: concorrenza ${esc(d.conc || "n.d.")}. ${d.concm.map(esc).join("; ")}${d.concm.length ? "." : ""}</p>`)}
+  ${d.pb ? sez("Storia del prezzo", `<table class="storia">${st.map((x, i) => `<tr><th>${i + 1}ª asta<small>${esc(dt(x.t))}</small></th><td><span class="lin"><i style="width:${(100 * x.p / max).toFixed(0)}%"></i></span></td><td>${eur(x.p)}</td></tr>`).join("")}</table><p class="nota">Se va deserta, la prossima parte di solito dal 25% in meno: base ${eur(d.pb * .75)}, offerta minima ${eur(d.pb * .5625)}.</p>`) : ""}
+  ${sez("Contatti", d.cont.length ? d.cont.map(c => `<div class="cont"><b>${esc(nome(c.nome))}</b><small>${esc(c.ruolo)}${c.visite ? ", gestisce le visite" : ""}</small><span class="lks">${c.email ? `<a class="btn" href="${mailto(c, d)}">Chiedi foto e info</a>` : ""}${c.tel ? `<a class="btn" href="tel:${esc(c.tel)}">${esc(c.tel)}</a>` : ""}</span></div>`).join("") : '<p class="nota">Non sono sul PVP: li trovi nell\'avviso di vendita.</p>')}`;
 }
-function lightbox(d, i) {
-  const f = d.foto || []; if (!f.length) return;
-  const el = document.createElement("div"); el.className = "lb";
-  const show = () => { el.innerHTML = `<img src="${img(f[i], 1600)}" alt=""><button class="x" aria-label="chiudi">✕</button>${f.length > 1 ? '<button class="p" aria-label="precedente">‹</button><button class="n" aria-label="successiva">›</button>' : ""}<div class="cap">${i + 1} / ${f.length} · ${esc(d.com)} · <a href="${esc(d.url)}" target="_blank" rel="noopener">annuncio PVP</a></div>`; };
-  const go = k => { i = (i + k + f.length) % f.length; show(); };
-  el.onclick = ev => { const t = ev.target; if (t.classList.contains("p")) go(-1); else if (t.classList.contains("n")) go(1); else if (t.classList.contains("x") || t === el) { el.remove(); removeEventListener("keydown", kd); } };
-  let x0 = null; el.addEventListener("touchstart", e => x0 = e.touches[0].clientX, {passive: true});
-  el.addEventListener("touchend", e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); x0 = null; });
-  const kd = e => { if (e.key === "Escape") { el.remove(); removeEventListener("keydown", kd); } else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
-  addEventListener("keydown", kd); show(); document.body.append(el);
+function tAppunti(d) {
+  const e = eff(d);
+  return `${sez("Note", `<textarea id="note" placeholder="Restano su questo dispositivo e nel backup" aria-label="Note">${esc(e.note)}</textarea>${d.note || d.dec ? `<p class="nota">Dall'Excel: ${esc(d.dec || "")} ${esc(d.note || "")}</p>` : ""}`)}
+  ${sez("A che punto sei", `<div class="scelta" role="group">${[["", "Lo guardo"], ["sopralluogo", "Sopralluogo"], ["offerta", "Faccio un'offerta"]].map(x => `<button data-a="st" data-v="${x[0]}" aria-pressed="${e.st === x[0]}">${x[1]}</button>`).join("")}</div>`)}
+  ${sez("Prima di offrire", `<div class="ck">${CK.map(([t, s], i) => `<label><input type="checkbox" data-ck="${i}"${e.ck.includes(i) ? " checked" : ""}><span>${t}<small>${s}</small></span></label>`).join("")}</div>`, `${e.ck.length} di ${CK.length}`)}`;
 }
-function statoSec(d0) {
-  const d = V(d0), I = d0.imm || {}, sf = (S[d0.k] || {}).sf ?? d0.sfu ?? "", st = I.stato;
-  const b = LIV.map(l => `<button data-a="sf" data-l="${l}" class="${sf === l ? "on" : ""}">${l}</button>`).join("");
-  return `<div class="sec"><h3>Stato e lavori</h3>
-  <div>${st ? `Dalla perizia: <b>${esc(st.v)}</b> <span class="sub">(${esc(st.f)})</span>` : '<span class="sub">Stato non trovato nei documenti.</span>'}</div>
-  ${st && st.prove && st.prove.length ? `<ul class="prove">${st.prove.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
-  <div style="margin-top:8px">Lavori stimati: <b>${eur(d.clav)}</b> <span class="sub">(${d.sfOn ? "con lo stato scelto da te" : esc(d0.lavw || d0.lav || "")}${d0.lavmq != null && !d.sfOn ? ", " + d0.lavmq + " €/mq + 20% imprevisti" : ""}${LAV ? "" : "; non inclusi nel conto finché non scegli «Con lavori»"})</span></div>
-  ${d0.vm ? `<p class="nota">Hai visto le foto? Scegli tu lo stato: il valore com'è, i lavori, il margine e il punteggio si ricalcolano subito.</p><div class="statof">${b}${sf ? '<button data-a="sf" data-l="">automatico</button>' : ""}</div>` : '<p class="nota">Senza superficie o valori OMI il calcolo dei lavori non è possibile.</p>'}</div>`;
+const TABS = [["sintesi", "Sintesi", tSintesi], ["conto", "Conto", tConto], ["immobile", "Immobile", tImmobile], ["asta", "Asta", tAsta], ["appunti", "Appunti", tAppunti]];
+function scheda(su) {
+  const d = BYK[SEL], el = $("#scheda"); if (!d) return;
+  const v = V(d), e = eff(d), f = fascia(d, v), sc = $("#sc"), y = sc ? sc.scrollTop : 0, i = LIST.indexOf(d);
+  el.innerHTML = `<div class="sh"><button class="btn ic" data-a="chiudi" aria-label="Chiudi la scheda">←</button><span>${i >= 0 ? `${i + 1} di ${num(LIST.length)}` : ""}</span>
+    <button class="btn ic" data-a="prec" aria-label="Lotto precedente"${i <= 0 ? " disabled" : ""}>↑</button><button class="btn ic" data-a="succ" aria-label="Lotto successivo"${i < 0 || i >= LIST.length - 1 ? " disabled" : ""}>↓</button></div>
+  <div class="scroll" id="sc"><div class="testa">${d.f0 ? `<button class="hero" data-a="foto" data-v="0" aria-label="Apri le foto"><img src="${img(d.f0, 900)}" alt="" onerror="this.parentNode.remove()">${d.nf > 1 ? `<span>${d.nf} foto</span>` : ""}</button>` : ""}
+    <div class="tt"><div><h2>${esc(d.com)} <small>${esc(d.prov)}</small></h2><p>${esc(d.ind || "Indirizzo non indicato")}${d.mq ? `, ${Math.round(d.mq)} mq` : ""}<br>${(d.nprec || 0) + 1}ª asta, <span class="${urg(d)}">${quando(d)}</span>${d.occ !== "n.d." ? ", " + esc(d.occ) : ""}</p></div><div class="voto ${f[2]}"><b>${Math.round(v.p)}</b><small>${f[1]}</small></div></div>
+    <p class="giud">${giudizio(d, v)}</p>${potenziale(d, v) ? `<p class="pot">${fermo(d) ? `Il punteggio è fermo a ${d.vm.cap} perché ${esc(fermo(d))}. Se controlli ed è a posto arriva a` : "Se gli annunci confermano i prezzi OMI arriva a"} <b>${Math.round(v.pot)}</b>.</p>` : ""}</div>
+    <div class="tabs" role="tablist">${TABS.map(t => `<button role="tab" data-a="tab" data-v="${t[0]}" aria-selected="${t[0] === TAB}">${t[1]}</button>`).join("")}</div>
+    <div class="tab" id="tab">${d._det ? TABS.find(t => t[0] === TAB)[2](d) : '<p class="nota">Carico la scheda…</p>'}</div></div>
+  <div class="azioni"><button data-a="fav" aria-pressed="${e.fav}" aria-label="Preferito">${e.fav ? "★" : "☆"}<span> Preferito</span></button><button data-a="cmp" aria-pressed="${CMP.includes(d.k)}">Confronta</button>
+    ${e.st === "scartato" ? '<button data-a="rimetti">Rimetti</button>' : '<button data-a="scarta">Scarta</button>'}<button class="pr" data-a="visto">${e.visto ? "Segna da vedere" : "Visto, avanti"}</button></div>`;
+  if (d._det && TAB === "sintesi") esito(d, prezzo(d));
+  $("#sc").scrollTop = su ? 0 : y;
 }
-// Storia del prezzo e prossima asta: se va deserta il giudice puo' ribassare fino a 1/4 (art. 591 c.p.c.)
-function storiaSec(d) {
-  if (!d.pb) return "";
-  const st = (d.storia || []).map(([t, p]) => ({t, p})).concat([{t: d.asta, p: d.pb, ora: 1}]);
-  const max = Math.max(...st.map(x => x.p)), nx = d.pb * 0.75;
-  const riga = (x, i) => `<tr${x.ora ? ' class="big"' : ""}><td>${i + 1}ª asta · ${esc(dt(x.t))}</td><td><span class="hbar"><i style="width:${Math.round(x.p / max * 100)}%"></i></span>${eur(x.p)}</td></tr>`;
-  return `<div class="sec"><h3>Storia del prezzo</h3><table class="kv">${st.map(riga).join("")}
-  <tr><td>Se va deserta, ${st.length + 1}ª asta (stima)</td><td>base ~${eur(nx)} · min. ~${eur(nx * 0.75)}</td></tr></table>
-  <p class="nota">Ribasso tipico del 25% a ogni asta deserta (art. 591 c.p.c.); il giudice può decidere un ribasso minore.${st.length > 1 ? ` Dal primo prezzo: −${Math.round((1 - d.pb / max) * 100)}%.` : ""}</p></div>`;
+async function apri(k, stato = "push") {
+  const d = BYK[k]; if (!d) return;
+  if (SEZ === "scad" || SEZ === "cmp") sezione("lotti", false);
+  const prima = SEL; SEL = k; if (prima !== k) OFFERTA = null;
+  document.body.classList.add("aperta"); $("#scheda").hidden = false; sessionStorage.setItem("as-sel", k);
+  if (stato === "push") history[STRETTO.matches && !(history.state && history.state.k) ? "pushState" : "replaceState"]({k, su: STRETTO.matches}, "", "#" + d.id);
+  for (const x of [prima, k]) if (x && BYK[x]) { const r = rigaEl(x); if (r) r.classList.toggle("sel", x === k); if (markers[x]) markers[x].setStyle(stile(BYK[x])); }
+  while (!rigaEl(k) && SHOWN < LIST.length && LIST.indexOf(d) >= 0) altri();
+  rigaEl(k)?.scrollIntoView({block: "nearest"});
+  if (LARGO.matches && map && d.lat != null) { mappaPronta(); map.setView([d.lat, d.lon], Math.max(map.getZoom(), 11), {animate: false}); markers[k]?.bringToFront(); }
+  scheda(true); if (!d._det) { await dettagli(d); if (SEL === k) scheda(true); }
 }
-// Confronto con gli annunci: solo link a ricerche gia' impostate (nessuna lettura automatica dei portali) + il tuo prezzo verificato
-const slugIt = x => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/'/g, "-").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-function annunciSec(d0) {
-  const d = V(d0), slug = slugIt(d.com);
-  const mq = d.mq ? `&superficieMinima=${Math.round(d.mq * 0.7)}&superficieMassima=${Math.round(d.mq * 1.3)}` : "";
-  const im = `https://www.immobiliare.it/vendita-case/${slug}/?criterio=rilevanza${mq}`;
-  const imm = `https://www.immobiliare.it/mercato-immobiliare/${slugIt(d.reg)}/${slug}/`;
-  const ig = `https://www.idealista.it/vendita-case/${slug}/`;
-  const go = `https://www.google.com/search?q=${encodeURIComponent(`case in vendita ${d.com} ${d.ind || ""} ${d.mq ? Math.round(d.mq) + " mq" : ""}`)}`;
-  const pm = pmDi(d0), r = d.R;
-  const omiB = d0.vm && d0.vm.B ? d0.vm.B : null;
-  return `<div class="sec"><h3>Verifica il prezzo sugli annunci</h3><div class="links" style="margin-top:0"><a href="${im}" target="_blank" rel="noopener">Immobiliare.it${d.mq ? ` · ${Math.round(d.mq * 0.7)}-${Math.round(d.mq * 1.3)} mq` : ""}</a><a href="${imm}" target="_blank" rel="noopener">Prezzi al mq del comune</a><a href="${ig}" target="_blank" rel="noopener">Idealista</a><a href="${go}" target="_blank" rel="noopener">Google</a></div>
-  ${d0.vm ? `<div class="pmv"><label>Prezzo richiesto negli annunci simili <small>€/mq, stessa zona e taglio, in buono stato</small>
-  <input type="number" inputmode="numeric" min="200" max="20000" step="50" data-a="pmin" value="${pm || ""}" placeholder="${omiB ? Math.round(omiB) : "es. 2500"}"></label>
-  <button data-a="pmsave">Usa questo prezzo</button>${pm ? '<button data-a="pmdel">Torna alla stima OMI</button>' : ""}</div>
-  <p class="nota">${pm ? `In uso il tuo prezzo: ${num(pm)} €/mq richiesti, meno ${Math.round(PAR.tt * 100)}% di trattativa = ${num(pm * (1 - PAR.tt))} €/mq in buono stato.` : `Ora la stima è OMI: ${omiB ? num(omiB) + " €/mq in buono stato" : "n.d."}${r ? `, ${num(r.va / d.mq)} €/mq com'è, ${num(r.vp / d.mq)} €/mq rinnovato` : ""}.`}
-  ${d.eperito ? ` Stima del perito: ${num(d.eperito)} €/mq.` : ""} Il prezzo resta su questo dispositivo e va nel backup: col file sul PC entra anche nella classifica.</p>` : '<p class="nota">Senza superficie il prezzo al metro non si può usare.</p>'}</div>`;
+function nascondi() {
+  const k = SEL; SEL = null; document.body.classList.remove("aperta"); $("#scheda").hidden = true; $("#scheda").innerHTML = ""; sessionStorage.removeItem("as-sel");
+  if (k && BYK[k]) { rigaEl(k)?.classList.remove("sel"); if (markers[k]) markers[k].setStyle(stile(BYK[k])); }
+  mappaPronta();
 }
-function locSec(d) {
-  const l = d.loc; if (!l) return "";
-  const t = l.tipi.length ? l.tipi.map(x => LOCN[x]).join(" · ") : "nessuna (né mare, né lago, né montagna)";
-  return `<div class="sec"><h3>Località</h3><div><b>${t}</b></div><div class="sub">Quota del centro del comune: ${l.alt ?? "n.d."} m · costa a ${l.mare_km ?? "n.d."} km · ${esc(l.lago || "lago")} a ${l.lago_km ?? "n.d."} km${d.geo === "indirizzo" || d.geo === "pvp" ? "" : " (distanze dal centro del comune)"}</div></div>`;
-}
+function chiudi() { if (history.state && history.state.su) history.back(); else { history.replaceState(null, "", location.pathname + location.search); nascondi(); } }
+addEventListener("popstate", ev => { if (ev.state && ev.state.k) apri(ev.state.k, "no"); else if (SEL) nascondi(); });
+function accanto(n) { const i = LIST.indexOf(BYK[SEL]); const d = LIST[i + n]; if (i >= 0 && d) { apri(d.k); return true; } return false; }
 
-// ---------- calcolatore d'offerta: stessa formula della run (valuation.py), prezzo a scelta ----------
-function calcola(d0, P) { return valuta(d0.vm, {lav: LAV, voto: votoDi(d0), pm: pmDi(d0) || 0, P}); }
-function calcSec(d0) {
-  if (!d0.vm || !d0.om) return "";
-  const vm = d0.vm;
-  return `<div class="sec"><h3>Calcolatore d'offerta <small>${LAV ? "con lavori" : "rivendita com'è"} · muovi il cursore</small></h3><div class="calc" data-calc="${esc(d0.k)}"></div>
-  <p class="nota">Tutto compreso: imposte ${vm.re ? "col prezzo-valore (rendita " + eur(vm.re) + ")" : "9% sul prezzo (rendita non trovata)"}, spese di procedura, arretrati di condominio, ${LAV ? "lavori con il 20% di imprevisti, " : ""}IMU, condominio e utenze per ${(LAV ? vm.m1 : vm.m0) + vm.mx} mesi, costi di vendita ${Math.round(PAR.cv * 100)}% e tasse del ${Math.round(PAR.tp * 100)}% sulla plusvalenza. Cauzione: di solito il 10% del prezzo offerto, controlla l'avviso.</p></div>`;
+function decidi(k, patch, t) {   // cambia la scelta, passa al lotto dopo e permette di annullare
+  const prima = S[k] ? {...S[k]} : undefined; save(k, patch); aggiorna(k);
+  toast(t, () => { if (prima) S[k] = prima; else delete S[k]; LS.set("as-stato", S); BYK[k]._vk = null; aggiorna(k); apri(k); });
+  if (SEL === k && !accanto(1)) scheda();
 }
-function calcDraw(el, d0, P) {
-  const d = V(d0), r = calcola(d0, P);
-  const pf = el._pf, pa = el._pa, lo = el._lo, hi = el._hi;
-  const verd = d0.vm.cap != null ? ["ko", "bloccato dal vincolo"] : r.roi >= PAR.tm ? ["ok", "flip nel target"] : r.rend >= PAR.tr ? ["ok", "affitto nel target"] : r.roi >= PAR.tm / 2 ? ["mid", "margine stretto"] : ["ko", "sotto i target"];
-  const cls = v => v == null ? "" : v >= 0 ? " up" : " dn";
-  const okp = pf > lo ? Math.max(0, Math.min(100, (pf - lo) / (hi - lo) * 100)) : 0;
-  if (!el._built) {
-    el.innerHTML = `<div class="bid"><div><div class="k">La tua offerta</div><div class="v m-b"></div></div><span class="verd"></span></div>
-    <input type="range" data-a="bid" min="${lo}" max="${hi}" step="${el._step}" value="${P}" style="--okp:${okp}%" aria-label="offerta">
-    <div class="scale"><span>${keur(lo)} offerta min.</span><span>${keur(hi)}</span></div>
-    <div class="steps">${[["Offerta minima", d0.om], ["Asta attesa", d.agg], ["Prezzo base", d0.pb], ["Max flip", pf], ["Max affitto", pa]].filter(x => x[1] > 0).map(([t, v]) => `<button data-a="bidset" data-v="${Math.round(v)}">${t} · ${keur(v)}</button>`).join("")}</div>
-    <div class="out"></div>`;
-    el._built = true;
-  }
-  el.querySelector(".m-b").textContent = eur(P);
-  const vd = el.querySelector(".verd"); vd.className = "verd " + verd[0]; vd.textContent = verd[1];
-  el.querySelector(".out").innerHTML = [["Costo tutto compreso", eur(r.cf)], ["Margine netto", eur(r.marg), cls(r.marg)], ["ROI flip", pct(r.roi), cls(r.roi - PAR.tm)],
-    ["Rendimento affitto", pct(r.rend), cls(r.rend - PAR.tr)], ["Imposte d'acquisto", eur(r.imp)], ["IMU, condominio, utenze", eur(r.det)],
-    ["Costi di vendita", eur(r.cvend)], ["Tasse plusvalenza", eur(r.tasse)],
-    ["Cauzione 10%", eur(P * 0.1)], ["Rilancio minimo", d0.ril ? eur(d0.ril) : "vedi avviso"], [`Max per flip ${Math.round(PAR.tm * 100)}%`, pf ? eur(pf) : "non raggiungibile"], [`Max per affitto ${Math.round(PAR.tr * 100)}%`, pa ? eur(pa) : "non raggiungibile"]]
-    .map(([k, v, x]) => `<div><div class="k">${k}</div><div class="v${x || ""}">${v}</div></div>`).join("");
-}
-function calcInit(root) {
-  root.querySelectorAll(".calc[data-calc]").forEach(el => {
-    const d0 = BYK[el.dataset.calc]; if (!d0 || !d0.vm) return;
-    const r0 = calcola(d0, d0.vm.P);
-    el._pf = r0.pmf; el._pa = r0.pma;
-    el._step = d0.ril && d0.ril <= 5000 ? Math.max(100, d0.ril) : 500;
-    el._lo = Math.floor(d0.om / el._step) * el._step;
-    el._hi = Math.ceil(Math.max(d0.pb || 0, el._pf, el._pa, d0.om * 1.6) * 1.12 / el._step) * el._step;
-    el._built = false;
-    const P = Math.min(el._hi, Math.max(el._lo, Math.round((V(d0).agg || d0.om) / el._step) * el._step));
-    calcDraw(el, d0, P);
-  });
-}
-
-function ckSec(d0) {
-  const e = eff(d0), n = e.ck.length;
-  return `<div class="sec"><h3>Prima di offrire <small>${n}/${CK.length}</small></h3><div class="prog"><div class="bar"><i style="width:${Math.round(n / CK.length * 100)}%"></i></div>${n}/${CK.length}</div>
-  <div class="chk">${CK.map(([t, s], i) => `<label class="${e.ck.includes(i) ? "on" : ""}"><input type="checkbox" data-a="ck" data-i="${i}"${e.ck.includes(i) ? " checked" : ""}><span>${esc(t)}${i === 6 && d0.om ? ` · ~${eur(Math.max(d0.om, V(d0).agg || 0) * 0.1)}` : ""}<small>${esc(s)}</small></span></label>`).join("")}</div></div>`;
-}
-function vincSec(d) {
-  if (!d.vincd && !d.vinc) return "";
-  const v = d.vincd || {v: d.vinc};
-  const blocca = /abitazione|usufrutto|coniugale/.test(v.v);
-  return `<div class="alert"><b class="h">⚠ ${esc(v.v[0].toUpperCase() + v.v.slice(1))} opponibile</b>
-  <p>${blocca ? "Chi compra diventa proprietario ma <b>non entra in casa</b> finché il diritto non si estingue (spesso alla morte del titolare), oppure compra solo un diritto a tempo. Niente flip, niente affitto: il punteggio è limitato a 30."
-    : "Il contratto resta valido dopo l'asta: incassi il canone, ma per rivendere libero devi aspettare la scadenza. Il flip è calcolato con 36 mesi in più."}</p>
-  ${v.e ? `<p><i>“…${esc(v.e)}…”</i> <span class="sub">(${esc(v.f)})</span></p>` : ""}
-  <p class="sub">Trovato dalle regole automatiche: verifica nella perizia la data di trascrizione rispetto al pignoramento e la durata.</p></div>`;
-}
-function contoSec(d0) {
-  const d = V(d0), r = d.R, tr = (k, v, big, f) => `<tr${big ? ' class="big"' : ""}><td>${k}${f ? `<small>${f}</small>` : ""}</td><td>${v}</td></tr>`;
-  if (!r) return `<div class="sec"><h3>I numeri</h3><table class="kv">${tr("Aggiudicazione attesa", eur(d.agg))}${d.stima ? tr("Stima del perito", eur(d.stima)) : ""}${tr("Costo d'ingresso stimato", eur(d.costo), 1)}</table>
-    <p class="sub">Superficie o valori di zona non trovati: il valore di mercato non si può calcolare. Se trovi la superficie nella perizia e il prezzo al metro negli annunci, il conto completo arriva con la prossima run.</p></div>`;
-  const vm = d0.vm, alt = V(d0, !LAV), mesi = r.mesi;
-  const sw = `<div class="seg" role="group"><button data-a="lav" data-v="0" class="${LAV ? "" : "on"}">Rivendo com'è</button><button data-a="lav" data-v="1" class="${LAV ? "on" : ""}">Con lavori</button></div>`;
-  return `<div class="sec"><h3>Conto economico <small>${d.pmOn ? "col tuo prezzo verificato" : "stima da OMI"}</small></h3>${sw}<table class="kv">
-  ${tr(LAV ? "Valore da rinnovato" : "Valore di mercato com'è", eur(r.valore), 1, `${num(r.eur_mq)} €/mq${LAV ? "" : " · stato " + esc(d.lav || "stimato")}`)}
-  ${tr("Aggiudicazione attesa", eur(vm.P), 0, d.conc ? "concorrenza " + esc(d.conc) : "")}
-  ${tr("Imposte d'acquisto", eur(r.imp), 0, vm.re ? "registro 9% sul valore catastale + 100 €" : "9% sul prezzo + 100 € (rendita non trovata)")}
-  ${tr("Spese di procedura", eur(vm.sp))}${tr("Arretrati di condominio", eur(vm.ar), 0, d.imm && d.imm.arretrati_condominio ? "dalla perizia" : "stima: fino a 2 anni di spese")}
-  ${vm.sa ? tr("Sanatoria difformità", eur(vm.sa)) : ""}
-  ${tr(`IMU, condominio, utenze · ${mesi} mesi`, eur(r.det), 0, `IMU ${eur(vm.im)}/anno · condominio ${eur(vm.cm)}/mese · utenze ${eur(vm.ut)}/mese${vm.mx ? ` · ${vm.mx} mesi per liberarlo` : ""}`)}
-  ${LAV ? tr("Lavori + 20% imprevisti", eur(r.lv), 0, esc(d.lav || "")) : tr("Lavori", "non inclusi", 0, `con i lavori: ${keur(r.lavori)} · tocca «Con lavori»`)}
-  ${tr("Costo tutto compreso", eur(r.cf), 1)}
-  ${tr(`Costi di vendita ${Math.round(PAR.cv * 100)}%`, eur(r.cvend))}${tr(`Tasse sulla plusvalenza ${Math.round(PAR.tp * 100)}%`, eur(r.tasse), 0, "rivendita entro 5 anni")}
-  ${tr("Margine netto", `<b class="${r.marg >= 0 ? "gd" : "bd"}">${eur(r.marg)}</b> · ROI ${pct(r.roi)}`, 1)}
-  ${tr("Rendimento netto affitto", pct(r.rend), 0, `canone ~${eur(r.canone / 12)}/mese`)}
-  ${tr("Prezzo massimo d'offerta, flip", eur(r.pmf), 1)}${tr("Prezzo massimo d'offerta, affitto", eur(r.pma))}
-  ${tr("Strategia", esc(d.strat || "n.d."))}</table>
-  <p class="nota">${LAV ? "Rivendendolo com'è" : "Con i lavori"}: margine netto ${eur(alt.marg)}, punteggio ${Math.round(alt.p)}, costo ${keur(alt.costo)}.</p></div>`;
-}
-function dettaglio(d0) {
-  const d = V(d0), e = eff(d0), o = d.omi, l = d.liq, I = d.imm || {};
-  const mapsUrl = d.mapq ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(d.mapq) : d.lat != null ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}` : null;
-  const sv = d.lat != null ? `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lon}` : null;
-  const tr = (k, v, big) => `<tr${big ? ' class="big"' : ""}><td>${k}</td><td>${v}</td></tr>`;
-  return `<div class="det">${vincSec(d)}
-  <div class="sec"><h3>Pro e contro</h3>${procontro(d)}</div>
-  ${fotoSec(d)}${calcSec(d0)}
-  ${contoSec(d0)}${annunciSec(d0)}
-  ${statoSec(d0)}
-  <div class="sec"><h3>L'immobile</h3><div class="grid">
-  ${d.mq ? it("Superficie", d.mq + " mq", (d.mqf || "") + (I.mq_alt ? " · altre letture: " + I.mq_alt.join(", ") : "")) : ""}${I.piano || d.piano_pvp ? it("Piano", I.piano ? esc(I.piano.v) : esc(d.piano_pvp), I.piano ? I.piano.f : "PVP") : ""}
-  ${pres(d, "ascensore", "Ascensore")}${pres(d, "balcone", "Balcone / terrazzo")}${pres(d, "box", "Box / garage")}${pres(d, "posto_auto", "Posto auto")}
-  ${pres(d, "cantina", "Cantina / solaio")}${pres(d, "esterno", "Giardino / cortile")}
-  ${opt("Locali", I.locali)}${opt("Bagni", I.bagni)}${opt("Riscaldamento", I.riscaldamento)}${opt("Classe energetica", I.classe_energetica)}
-  ${opt("Anno di costruzione", I.anno)}${opt("Stato", I.stato)}${d.occ && d.occ !== "n.d." ? it("Occupazione", esc(d.occ), "PVP") : ""}</div>
-  ${d.probl.map(p => `<div class="prob"><b>${esc(p.n)}</b> <span class="sub">(${esc(p.f)})</span><br><i>“…${esc(p.e)}…”</i></div>`).join("")}
-  ${d.flag ? `<div class="prob"><b>Dalla perizia, da verificare:</b> ${esc(d.flag)}</div>` : ""}
-  <p class="sub">${d.perizia ? "Dati letti dalla descrizione PVP e dalla perizia (estrazione automatica, verifica sempre sul documento)." : "Dati letti solo dalla descrizione PVP: la perizia non è ancora stata scaricata."}</p></div>
-  <div class="sec"><h3>Documenti e conformità</h3>${d.perizia ? `<div class="grid">
-  ${leg(I.occupazione_perizia, "Occupazione (perizia)", v => v, v => v !== "libero")}${leg(I.conf_urbanistica, "Conformità urbanistica", v => v, v => v === "difforme")}
-  ${leg(I.conf_catastale, "Conformità catastale", v => v, v => v === "difforme")}${leg(I.costo_regolarizzazione, "Costo per regolarizzare", v => eur(v), () => true)}
-  ${leg(I.arretrati_condominio, "Spese condominiali arretrate", v => eur(v), () => true)}${leg(I.categoria, "Categoria catastale", v => v, () => false)}
-  ${leg(I.rendita, "Rendita catastale", v => eur(v), () => false)}</div>
-  ${I.abuso ? `<div class="prob"><b>Possibile abuso non sanabile</b> <span class="sub">(${esc(I.abuso.f)})</span><br><i>“…${esc(I.abuso.e)}…”</i></div>` : ""}
-  ${d.csan ? `<p class="sub">Nel costo totale: ${eur(d.csan)} per regolarizzare.</p>` : ""}` : '<p class="sub">Perizia non ancora letta: verrà letta in automatico in una delle prossime run.</p>'}
-  ${d.leggi && d.leggi.length ? `<div class="prob"><b>Da leggere a mano:</b> ${d.leggi.map(esc).join(" · ")}</div>` : (d.perizia ? '<p class="sub">Le regole hanno trovato tutto il necessario: nessuna lettura manuale richiesta.</p>' : "")}</div>
-  ${storiaSec(d)}${ckSec(d0)}${locSec(d)}
-  <div class="sec"><h3>Tempo di rivendita</h3>${l ? `<div><b>${l.mesi_min}-${l.mesi_max} mesi</b> stimati · mercato <b>${esc(l.classe)}</b>${l.taglia ? " · comune di taglia " + esc(l.taglia) : ""}</div>
-  ${l.punteggio != null ? `<div class="bar"><i style="width:${Math.round(l.punteggio * 100)}%"></i></div>` : ""}<div class="sub">${(l.motivi || []).map(esc).join(" · ")}</div>
-  <div class="sub">Il flip è calcolato con ${d.mflip || 9} mesi di detenzione.${l.fonte ? " Fonte: " + esc(l.fonte) + "." : ""}</div>` : '<span class="sub">Dati di compravendita non disponibili per questo comune.</span>'}</div>
-  <div class="sec"><h3>Mercato di zona <small>OMI</small></h3>${o && o.min ? `<table class="kv">${tr("Vendita", `${num(o.min)}-${num(o.max)} €/mq`)}${o.lmin ? tr("Affitto", `${o.lmin}-${o.lmax} €/mq al mese`) : ""}
-  ${o.omin ? tr("Vendita, stato ottimo", `${num(o.omin)}-${num(o.omax)} €/mq`) : ""}
-  ${d.R ? tr("Usato nel conto", `${num(d.R.B)} €/mq buono stato · ${num(d.R.va / d.mq)} com'è · ${num(d.R.PL)} rinnovato`) : ""}
-  ${d.fb && !d.pmOn ? tr("Come", `<span class="sub">${esc(d.fb)}</span>`) : d.pmOn ? tr("Come", "prezzo verificato da te sugli annunci") : ""}
-  ${d.eperito ? tr("Stima del perito", `${num(d.eperito)} €/mq`) : ""}
-  ${d.mq && d.costo ? tr("Il tuo costo al metro", `${num(d.costo / d.mq)} €/mq`) : ""}
-  ${tr("Zona", `${esc(o.zona || "media del comune")} · ${esc(o.tip || "")}`)}${tr("Fonte", `OMI ${esc(o.sem || "")}, ${o.prec === "zona" ? "zona esatta" : "media comunale"}`)}</table>` : '<span class="sub">Quotazioni OMI non disponibili per questo comune.</span>'}</div>
-  <div class="sec"><h3>L'asta</h3><table class="kv">${tr("Data asta", esc(dt(d.asta)))}${tr("Termine offerte", esc(dt(d.term)))}${tr("Prezzo base", eur(d.pb))}${tr("Offerta minima", eur(d.om))}
-  ${d.ril ? tr("Rilancio minimo", eur(d.ril)) : ""}${d.mod ? tr("Modalità", esc(String(d.mod).toLowerCase())) : ""}
-  ${tr("Aste precedenti", (d.nprec ?? 0) + " · ribasso " + pct(d.rib))}${tr("Concorrenza attesa", esc(d.conc || "n.d."))}${tr("Procedura", `${esc(d.trib || "")} · RGE ${esc(d.rge || "")} · lotto ${esc(d.lotto || "")}`)}</table>
-  ${d.mot.length ? `<p class="sub">${d.mot.map(esc).join(" · ")}</p>` : ""}</div>
-  <div class="sec"><h3>Contatti</h3>${d.cont.length ? d.cont.map(c => `<div class="contact"><b>${esc(c.ruolo)}</b><span>${esc(c.nome)}</span>
-  ${c.email ? `<a href="${mailto(c, d)}">${esc(c.email)}</a><a href="${mailto(c, d)}">✉ Chiedi foto e info</a>` : ""}${c.tel ? `<a href="tel:${esc(c.tel)}">${esc(c.tel)}</a>` : ""}${c.visite ? '<span class="pill">gestisce le visite</span>' : ""}</div>`).join("")
-  : '<span class="sub">Contatti non indicati sul PVP: sono nell\'avviso di vendita.</span>'}</div>
-  <div class="sec"><h3>Le mie note</h3><textarea data-a="note" placeholder="Salvate su questo dispositivo">${esc(e.note)}</textarea>
-  ${d.note || d.dec ? `<p class="sub">Dall'Excel: ${esc(d.dec || "")} ${esc(d.note || "")}</p>` : ""}</div>
-  <div class="links"><a href="${esc(d.url)}" target="_blank" rel="noopener">Annuncio PVP</a>${mapsUrl ? `<a href="${mapsUrl}" target="_blank" rel="noopener">Google Maps</a>` : ""}${sv ? `<a href="${sv}" target="_blank" rel="noopener">Street View</a>` : ""}${d.term || d.asta ? '<button data-a="ics1">📅 Nel calendario</button>' : ""}</div>
-  <details class="sec"><summary>Descrizione completa dal PVP</summary><p class="desc">${esc(d.desc)}</p></details></div>`;
-}
-
-// ---------- radar (numeri della vista) ----------
-function radar() {
-  const el = $("#radar");
-  if (!LIST.length) { el.innerHTML = ""; return; }
-  let best = null, near = null, sl = 0;
-  for (const d0 of LIST) { const d = V(d0); if (d.sl) sl++; if (d.sconto != null && !d.vinc && !(d.anom && !d.pmOn) && (!best || d.sconto > V(best).sconto)) best = d0; if (d.gg != null && d.gg >= 0 && (!near || d.gg < near.gg)) near = d0; }
-  const fav = D.filter(d => { const e = eff(d); return e.fav && e.st !== "scartato" && d.gg != null && d.gg >= 0 && d.gg <= 14; }).length;
-  const med = (() => { const c = LIST.map(d => V(d).costo).filter(x => x != null).sort((a, b) => a - b); return c.length ? c[c.length >> 1] : null; })();
-  el.innerHTML = `<div><span class="k">In questa vista</span><span class="v">${LIST.length}<small>lotti</small></span><span class="d">${sl} in shortlist · costo mediano ${keur(med)}</span></div>
-  ${best ? `<div class="hot" data-go="${esc(best.k)}"><span class="k">Miglior sconto</span><span class="v">${pct(V(best).sconto)}</span><span class="d">${esc(best.com)} · ${keur(V(best).costo)}</span></div>` : "<div></div>"}
-  ${near ? `<div data-go="${esc(near.k)}"><span class="k">Termine più vicino</span><span class="v">${near.gg}<small>gg</small></span><span class="d">${esc(near.com)} · ${esc(dt(near.term || near.asta))}</span></div>` : "<div></div>"}
-  <div data-view="scad"><span class="k">Preferiti in scadenza</span><span class="v">${fav}<small>≤ 14 gg</small></span><span class="d">apri le scadenze →</span></div>`;
-}
-$("#radar").addEventListener("click", ev => { const t = ev.target.closest("[data-go],[data-view]"); if (!t) return; if (t.dataset.view) vista(t.dataset.view); else apri(t.dataset.go, true); });
-
-function setLav(on, k) {
-  LAV = !!on; LS.set("as-lav", LAV); D.forEach(x => x._vk = null); lavUi();
-  render(); if (k && LIST.some(x => x.k === k)) apri(k, false);
-  toast(LAV ? "Con lavori: costi dei lavori inclusi, valore da rinnovato" : "Rivendita com'è: niente lavori");
-}
-function lavUi() { const b = $("#lavBtn"); if (b) { b.classList.toggle("on", LAV); b.innerHTML = LAV ? "🔨 Con lavori" : "🔨 Lavori: no"; b.title = LAV ? "Conti con i lavori e valore da rinnovato. Tocca per toglierli" : "Conti per rivendere com'è. Tocca per aggiungere i lavori"; } }
-let io = null;
-function render() {
-  LIST = ordina(filtrati()); SHOWN = 0;
-  $("#list").innerHTML = LIST.length ? "" : `<p class="empty">Nessun lotto in questa vista${VIEW === "davedere" ? ": li hai visti tutti" : ""}.</p>`;
-  more(); counts(); drawMap(); info(); fabs(); radar(); tray();
-  $("#giro").hidden = VIEW !== "preferiti" || !LIST.some(d => d.lat != null);
-}
-function info() {   // quanti lotti si vedono e quali filtri li stanno nascondendo
-  const nomi = {q: "ricerca", reg: "regione", prov: "provincia", cmax: "costo max", pmin: "punteggio min", conc: "concorrenza",
-    liqf: "rivendita", locf: "località", roundf: "numero d'asta", omi: "solo con valore di mercato"};
-  const att = Object.keys(nomi).filter(i => { const e = $("#" + i); return e.type === "checkbox" ? e.checked : e.value; }).map(i => nomi[i])
-    .concat(QUICK.filter(x => Q.has(x[0])).map(x => x[1].toLowerCase()));
-  const adv = Object.keys(nomi).filter(i => i !== "q" && (($("#" + i).type === "checkbox") ? $("#" + i).checked : $("#" + i).value)).length;
-  $("#nfilt").textContent = adv || ""; $("#filtBtn").classList.toggle("on", !!adv);
-  $("#info").innerHTML = `${LIST.length} lotti` + (att.length ? ` · filtri: ${att.join(", ")} <button id="azz">Azzera</button>` : "");
-  const b = $("#azz"); if (b) b.onclick = () => $("#resetFiltri").click();
-}
-function more() {
-  const pezzo = LIST.slice(SHOWN, SHOWN + PAGE); SHOWN += pezzo.length;
-  $(".more")?.remove();
-  $("#list").insertAdjacentHTML("beforeend", pezzo.map(card).join("") + (SHOWN < LIST.length ? '<div class="more"></div>' : ""));
-  const s = $(".more"); if (s) { io = io || new IntersectionObserver(en => { if (en[0].isIntersecting) more(); }, {rootMargin: "600px"}); io.disconnect(); io.observe(s); }
-}
-function refreshCard(k) {
-  const el = document.querySelector(`.c[data-k="${CSS.escape(k)}"]`), d = BYK[k];
-  if (d) d._vk = null;
-  if (el) {
-    const open = !!el.querySelector(".det .grid");
-    if (!inView(d, VIEW)) { el.remove(); LIST = LIST.filter(x => x.k !== k); SHOWN = Math.max(0, SHOWN - 1); }
-    else { el.outerHTML = card(d); if (open) apri(k, false); }
-  }
-  if (markers[k]) { if (inView(d, VIEW)) markers[k].setStyle(stile(d)); else layer.removeLayer(markers[k]); }
-  counts(); tray();
-}
-let SEL = null;
-const cardEl = k => document.querySelector(`.c[data-k="${CSS.escape(k)}"]`);
-// Scroll affidabile: le card fuori schermo hanno un'altezza stimata (content-visibility), quindi dopo il primo salto
-// si corregge la posizione finche' la card non e' davvero in cima.
-function vaiA(el) {
-  let n = 0;
-  const off = ($(".top")?.getBoundingClientRect().height || 0) + 10;
-  const go = () => { const dy = el.getBoundingClientRect().top - off; if (Math.abs(dy) > 3) window.scrollBy(0, dy); if (++n < 12 && Math.abs(dy) > 3) requestAnimationFrame(go); };
-  window.scrollTo(0, el.getBoundingClientRect().top + scrollY - off); requestAnimationFrame(go);
-}
-function seleziona(k) {
-  const prima = SEL; SEL = k;
-  if (prima && prima !== k) { const p = cardEl(prima); if (p) p.classList.remove("sel"); if (markers[prima] && BYK[prima]) markers[prima].setStyle(stile(BYK[prima])); }
-  if (markers[k]) { markers[k].setStyle(stile(BYK[k])); markers[k].bringToFront(); }
-  sessionStorage.setItem("as-sel", k); fabs();
-}
-async function apri(k, scroll) {
-  if (scroll && $("#vlotti").hidden) vista(VIEW === "cmp" ? VIEW_PREV : VIEW);
-  let el = cardEl(k);
-  if (!el && scroll) {
-    let i = LIST.findIndex(x => x.k === k);
-    if (i < 0 && BYK[k] && VIEW !== "tutti") { vista("tutti"); i = LIST.findIndex(x => x.k === k); }
-    if (i < 0) { toast("Questo lotto è nascosto dai filtri"); return; }
-    while (SHOWN <= i) more();
-    el = cardEl(k);
-  }
-  if (!el) return;
-  seleziona(k); el.classList.add("sel");
-  const slot = el.querySelector(".slot");
-  if (!slot.querySelector(".det .grid")) { slot.innerHTML = '<div class="det"><p class="sub">Carico la scheda…</p></div>'; if (scroll) vaiA(el); await det(BYK[k]); slot.innerHTML = dettaglio(BYK[k]); calcInit(slot); }
-  if (scroll) vaiA(el);
-}
-function toggleCmp(k) {
-  const i = CMP.indexOf(k);
-  if (i >= 0) CMP.splice(i, 1);
-  else { if (CMP.length >= 4) { toast("Al massimo 4 lotti in confronto"); return false; } CMP.push(k); }
-  LS.set("as-cmp", CMP); return true;
-}
-$("#list").addEventListener("click", ev => {
-  const c = ev.target.closest(".c"); if (!c) return; const k = c.dataset.k, d = BYK[k];
-  const b = ev.target.closest("button[data-a]");
-  if (b) {
-    const e = eff(d), a = b.dataset.a, prima = {...(S[k] || {})};
-    const undo = () => { S[k] = prima; LS.set("as-stato", S); render(); };
-    if (a === "pc") { const slot = c.querySelector(".slot"); if (slot.innerHTML) { slot.innerHTML = ""; return; } det(d).then(() => { slot.innerHTML = `<div class="det"><div class="sec">${procontro(d)}</div></div>`; }); return; }
-    if (a === "foto") { lightbox(d, +b.dataset.i); return; }
-    if (a === "bidset") { const el = b.closest(".calc"), r = el.querySelector("input[type=range]"); r.value = Math.min(+r.max, Math.max(+r.min, +b.dataset.v)); calcDraw(el, d, +b.dataset.v); return; }
-    if (a === "ics1") { scaricaIcs([d], `asta_${d.com}_${d.id}.ics`); return; }
-    if (a === "cmp") { if (toggleCmp(k)) { refreshCard(k); toast(CMP.includes(k) ? `In confronto (${CMP.length}/4)` : "Tolto dal confronto"); } return; }
-    if (a === "lav") { setLav(b.dataset.v === "1", k); return; }
-    if (a === "pmsave" || a === "pmdel") {
-      const inp = c.querySelector('input[data-a="pmin"]'), v = a === "pmdel" ? 0 : Math.round(+(inp && inp.value) || 0);
-      if (a === "pmsave" && !(v >= 200 && v <= 20000)) { toast("Scrivi un prezzo al metro tra 200 e 20.000 €"); return; }
-      save(k, {pm: v}); d._vk = null; refreshCard(k);
-      toast(v ? `Prezzo ${num(v)} €/mq: valore e punteggio ricalcolati` : "Tornato alla stima OMI"); return; }
-    if (a === "sf") { save(k, {sf: b.dataset.l}); d._vk = null; refreshCard(k); toast(b.dataset.l ? `Stato «${b.dataset.l}»: numeri ricalcolati` : "Tornato alla stima automatica"); return; }
-    if (a === "fav") save(k, {fav: !e.fav});
-    else if (a === "visto") { save(k, {visto: !e.visto}); if (!e.visto) toast("Segnato come visto", undo); }
-    else if (a === "rimetti") save(k, {st: ""});
-    else { save(k, {st: e.st === a ? "" : a}); if (a === "scartato" && e.st !== a) toast("Scartato: lo ritrovi in «Scartati»", undo); }
-    refreshCard(k); return;
-  }
-  if (ev.target.closest("a,textarea,summary,.det")) return;
-  if (!ev.target.closest(".hd,.nums,.tags,.vbar")) return;
-  const slot = c.querySelector(".slot");
-  if (slot.querySelector(".det .grid")) { slot.innerHTML = ""; c.classList.remove("sel"); return; }
-  slot.innerHTML = ""; apri(k, false);
-  const m = markers[k]; if (m && map) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 13), {animate: false}); m.openTooltip(); }
-});
+const AZ = {
+  chiudi, prec: () => accanto(-1), succ: () => accanto(1),
+  tab: (d, v) => { TAB = v; scheda(); const t = $("#sc .tabs"); if ($("#sc").scrollTop > t.offsetTop) $("#sc").scrollTop = t.offsetTop; },
+  fav: d => { save(d.k, {fav: !eff(d).fav}); aggiorna(d.k); if (SEL === d.k) scheda(); },
+  cmp: d => { const i = CMP.indexOf(d.k); if (i >= 0) CMP.splice(i, 1); else if (CMP.length >= 4) return toast("Nel confronto stanno al massimo 4 lotti"); else CMP.push(d.k); LS.set("as-cmp", CMP); scheda(); testata(); toast(i >= 0 ? "Tolto dal confronto" : `Nel confronto: ${CMP.length} di 4`); },
+  scarta: d => decidi(d.k, {st: "scartato"}, `${d.com} scartato`), rimetti: d => { save(d.k, {st: ""}); aggiorna(d.k); scheda(); },
+  visto: d => { if (eff(d).visto) { save(d.k, {visto: false}); aggiorna(d.k); scheda(); } else decidi(d.k, {visto: true}, `${d.com} segnato come visto`); },
+  st: (d, v) => { save(d.k, {st: v, ...(v ? {fav: true} : {})}); aggiorna(d.k); scheda(); },
+  sf: (d, v) => { save(d.k, {sf: v}); aggiorna(d.k); scheda(); toast(v ? `Stato «${v}»: ora ${Math.round(V(d).p)} punti` : "Tornato allo stato stimato"); },
+  vf: d => { save(d.k, {vf: !vfDi(d)}); aggiorna(d.k); scheda(); toast(vfDi(d) ? `Verificato: ora ${Math.round(V(d).p)} punti` : "Limite rimesso"); },
+  pmdel: d => { save(d.k, {pm: 0}); aggiorna(d.k); scheda(); toast("Tornato alla stima automatica"); },
+  vai: (d, v) => { OFFERTA = +v; $("#cur").value = v; esito(d, +v); },
+  foto: (d, v) => foto(d, +v), ics: d => scaricaIcs([d], `asta_${d.com}_${d.id}.ics`), lav: () => scenario(!LAV),
+  mappa: d => { chiudi(); setTimeout(() => { pannello("map"); mappaPronta(); map.setView([d.lat, d.lon], 14, {animate: false}); markers[d.k]?.openTooltip(); }, 60); }
+};
+$("#scheda").addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (b && BYK[SEL]) AZ[b.dataset.a](BYK[SEL], b.dataset.v); });
+$("#scheda").addEventListener("submit", ev => { ev.preventDefault(); const v = Math.round(+ev.target.querySelector("input").value), d = BYK[SEL];
+  if (!(v >= 200 && v <= 20000)) return toast("Scrivi un prezzo al metro tra 200 e 20.000 €");
+  const prima = V(d).p; save(d.k, {pm: v}); aggiorna(d.k); scheda(); toast(`Con ${num(v)} €/mq passa da ${Math.round(prima)} a ${Math.round(V(d).p)} punti`); });
 let ntm = null;
-$("#list").addEventListener("input", ev => {
-  const t = ev.target;
-  if (t.dataset.a === "note") { clearTimeout(ntm); ntm = setTimeout(() => save(t.closest(".c").dataset.k, {note: t.value}), 400); }
-  else if (t.dataset.a === "bid") { const el = t.closest(".calc"); calcDraw(el, BYK[el.dataset.calc], +t.value); }
-});
-$("#list").addEventListener("change", ev => {
-  const t = ev.target; if (t.dataset.a !== "ck") return;
-  const k = t.closest(".c").dataset.k, i = +t.dataset.i, ck = new Set(eff(BYK[k]).ck);
-  t.checked ? ck.add(i) : ck.delete(i); save(k, {ck: [...ck].sort((a, b) => a - b)});
-  t.closest("label").classList.toggle("on", t.checked);
-  const sec = t.closest(".sec"), n = ck.size; sec.querySelector("h3 small").textContent = `${n}/${CK.length}`;
-  sec.querySelector(".prog").innerHTML = `<div class="bar"><i style="width:${Math.round(n / CK.length * 100)}%"></i></div>${n}/${CK.length}`;
-  if (n === CK.length) toast("Checklist completa: sei pronto per offrire");
+$("#scheda").addEventListener("input", ev => { const t = ev.target, k = SEL;
+  if (t.id === "cur") { OFFERTA = Math.max(BYK[k].om, Math.round(t.value / 100) * 100); esito(BYK[k], OFFERTA); } else if (t.id === "note") { clearTimeout(ntm); ntm = setTimeout(() => save(k, {note: t.value}), 300); } });
+$("#scheda").addEventListener("change", ev => { const i = ev.target.dataset.ck; if (i === undefined) return;
+  const s = new Set(eff(BYK[SEL]).ck); ev.target.checked ? s.add(+i) : s.delete(+i); save(SEL, {ck: [...s].sort((a, b) => a - b)}); ev.target.closest(".sez").querySelector("h3 small").textContent = `${s.size} di ${CK.length}`; });
+$("#list").addEventListener("click", ev => { if (ev.target.closest("[data-azz]")) return azzera(); const r = ev.target.closest(".riga"); if (!r) return; ev.target.closest('[data-a="fav"]') ? AZ.fav(BYK[r.dataset.k]) : apri(r.dataset.k); });
+$("#list").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.target.classList.contains("riga")) apri(ev.target.dataset.k); });
+addEventListener("keydown", ev => {   // tastiera del PC: frecce per scorrere i lotti, Esc per chiudere
+  if (ev.target.closest("input,textarea,select,dialog") || !SEL) return;
+  if (ev.key === "Escape") chiudi(); else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); accanto(ev.key === "ArrowDown" ? 1 : -1); }
 });
 
-// ---------- calendario (.ics) ----------
-function icsDate(s, ora) { const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(s || ""); if (!m) return null;
-  return m[4] && !(m[4] === "00" && m[5] === "00") ? `${m[1]}${m[2]}${m[3]}T${m[4]}${m[5]}00` : (ora ? `${m[1]}${m[2]}${m[3]}T${ora}00` : `${m[1]}${m[2]}${m[3]}`); }
-const pvpUrl = d => d.url || `https://pvp.giustizia.it/pvp/it/detail_annuncio.page?idAnnuncio=${d.id}`;
-const icsTxt = s => String(s ?? "").replace(/[\\;,]/g, c => "\\" + c).replace(/\n/g, "\\n");
+// ---------- foto a schermo intero ----------
+function foto(d, i) {
+  const f = d.foto || [], el = $("#foto"); if (!f.length) return;
+  const mostra = n => { i = (i + n + f.length) % f.length; el.innerHTML = `<img src="${img(f[i], 1600)}" alt="Foto ${i + 1} di ${f.length}"><button data-n="x" aria-label="Chiudi">✕</button>${f.length > 1 ? '<button data-n="-1" aria-label="Precedente">‹</button><button data-n="1" aria-label="Successiva">›</button>' : ""}<p>${i + 1} di ${f.length}</p>`; };
+  el.onclick = ev => { const n = ev.target.dataset.n; if (n === "x" || ev.target === el) el.close(); else if (n) mostra(+n); };
+  el.onkeydown = ev => { if (ev.key === "ArrowRight") mostra(1); else if (ev.key === "ArrowLeft") mostra(-1); };
+  let x0 = null; el.ontouchstart = ev => x0 = ev.touches[0].clientX; el.ontouchend = ev => { const dx = ev.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) mostra(dx < 0 ? 1 : -1); };
+  mostra(0); el.showModal();
+}
+
+// ---------- scadenze e calendario ----------
+const inScadenza = () => D.filter(d => { const g = giorni(d), e = eff(d); return g != null && g >= 0 && g <= 45 && e.st !== "scartato" && (e.fav || e.st); }).sort((a, b) => giorni(a) - giorni(b));
+function pScadenze() {
+  const L = inScadenza(), F2 = [[0, 7, "Entro una settimana"], [8, 14, "Entro due settimane"], [15, 30, "Entro un mese"], [31, 45, "Entro 45 giorni"]];
+  $("#pagina").innerHTML = `<div class="ph"><h2>Scadenze</h2>${L.length ? '<button class="btn pr" id="ics">Metti tutte in calendario</button>' : ""}</div>
+  ${L.length ? F2.map(([a, b, t]) => { const g = L.filter(d => giorni(d) >= a && giorni(d) <= b); return g.length ? sez(t, `<div class="scad">${g.map(d => { const v = V(d), e = eff(d), m = DATA.exec(d.term || d.asta); return `<button data-k="${esc(d.k)}"><span class="gg${urg(d) ? " u" : ""}"><b>${+m[3]}</b>${MESI[m[2] - 1]}</span><span><b>${esc(d.com)}</b><small>${quando(d)}${m[4] && m[4] !== "00" ? `, ore ${m[4]}:${m[5]}` : ""}${e.st ? ", " + esc(e.st) : ""}</small></span><span class="dx">fino a ${keur(v.max || null)}<small>checklist ${e.ck.length} di ${CK.length}</small></span></button>`; }).join("")}</div>`) : ""; }).join("") : '<div class="vuoto"><p>Qui trovi i termini per le offerte dei tuoi preferiti nei prossimi 45 giorni.</p></div>'}`;
+  const b = $("#ics"); if (b) b.onclick = () => scaricaIcs(L, "scadenze_aste.ics");
+}
+const pvp = d => d.url || `https://pvp.giustizia.it/pvp/it/detail_annuncio.page?idAnnuncio=${d.id}`;
+function scarica(testo, tipo, nome) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([testo], {type: tipo})); a.download = nome.replace(/[^\w.-]+/g, "_"); document.body.append(a); a.click(); a.remove(); }
 function scaricaIcs(lotti, nome) {
-  const ev = [], now = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
-  for (const d of lotti) {
-    const t = icsDate(d.term, "1200"), a = icsDate(d.asta, "1000"), desc = `${d.ind || ""} ${d.com} (${d.prov})\nOfferta minima ${eur(d.om)} · prezzo base ${eur(d.pb)}\n${pvpUrl(d)}`;
-    const one = (dtv, tit, uid, alarm) => { if (!dtv) return; const allday = dtv.length === 8;
-      ev.push(["BEGIN:VEVENT", `UID:${uid}@chefmoha`, `DTSTAMP:${now}`, allday ? `DTSTART;VALUE=DATE:${dtv}` : `DTSTART:${dtv}`, allday ? "" : `DURATION:PT1H`,
-        `SUMMARY:${icsTxt(tit)}`, `DESCRIPTION:${icsTxt(desc)}`, `URL:${pvpUrl(d)}`, `LOCATION:${icsTxt([d.ind, d.com, d.prov].filter(Boolean).join(", "))}`,
-        ...(alarm ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsTxt(tit)}`, "TRIGGER:-P2D", "END:VALARM"] : []), "END:VEVENT"].filter(Boolean).join("\r\n")); };
-    one(t, `Termine offerte · ${d.com} · ${keur(d.om)}`, `t-${d.id}`, true);
-    one(a, `Asta · ${d.com}`, `a-${d.id}`, false);
-  }
-  if (!ev.length) { toast("Nessuna data da esportare"); return; }
-  const txt = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Chef Moha//aste//IT", "CALSCALE:GREGORIAN", ...ev, "END:VCALENDAR"].join("\r\n");
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], {type: "text/calendar"})); a.download = nome.replace(/[^\w.-]+/g, "_");
-  document.body.append(a); a.click(); a.remove(); toast(`${ev.length} eventi: aprili con il calendario`);
+  const ev = [], ora = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z", x = s => String(s ?? "").replace(/[\\;,]/g, c => "\\" + c).replace(/\n/g, "\\n");
+  const quandoIcs = (s, h) => { const m = DATA.exec(s || ""); return m ? `${m[1]}${m[2]}${m[3]}T${m[4] && m[4] + m[5] !== "0000" ? m[4] + m[5] : h}00` : null; };
+  for (const d of lotti) for (const [t, tit, id, avviso] of [[quandoIcs(d.term, "1200"), `Termine offerte ${d.com} (min. ${keur(d.om)})`, "t", 1], [quandoIcs(d.asta, "1000"), `Asta ${d.com}`, "a", 0]]) if (t)
+    ev.push("BEGIN:VEVENT", `UID:${id}-${d.id}@chefmoha`, `DTSTAMP:${ora}`, `DTSTART:${t}`, "DURATION:PT1H", `SUMMARY:${x(tit)}`, `DESCRIPTION:${x(`${d.ind || ""} ${d.com} (${d.prov})\nOfferta minima ${eur(d.om)}, il tuo massimo ${eur(V(d).max)}\n${pvp(d)}`)}`, `URL:${pvp(d)}`, `LOCATION:${x([d.ind, d.com, d.prov].filter(Boolean).join(", "))}`,
+      ...(avviso ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${x(tit)}`, "TRIGGER:-P2D", "END:VALARM"] : []), "END:VEVENT");
+  if (!ev.length) return toast("Nessuna data da esportare");
+  scarica(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Chef Moha//aste//IT", "CALSCALE:GREGORIAN", ...ev, "END:VCALENDAR"].join("\r\n"), "text/calendar", nome); toast("File pronto: aprilo con il calendario");
 }
-
-// ---------- scadenze ----------
-function scadLotti() { return D.filter(d => { const e = eff(d); return d.gg != null && d.gg >= 0 && d.gg <= 45 && e.st !== "scartato" && (e.fav || d.sl || ["sopralluogo", "offerta"].includes(e.st)); }).sort((x, y) => x.gg - y.gg); }
-function scad() {
-  const a = scadLotti(), fasce = [[0, 6, "Entro 7 giorni"], [7, 13, "Fra 1 e 2 settimane"], [14, 20, "Fra 2 e 3 settimane"], [21, 30, "Fra 3 settimane e un mese"], [31, 45, "Oltre un mese"]];
-  $("#scadb").innerHTML = a.length ? fasce.map(([x, y, t]) => { const g = a.filter(d => d.gg >= x && d.gg <= y); if (!g.length) return "";
-    return `<div class="wk"><h4>${t} · ${g.length}</h4>${g.map(d => { const e = eff(d), m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(d.term || d.asta || "") || [];
-      return `<div class="ev${d.gg <= 7 ? " u" : ""}" data-k="${esc(d.k)}"><div class="dd"><b>${+m[3] || "?"}</b><span>${MESI[(+m[2] || 1) - 1]}</span>${m[4] && m[4] !== "00:00" ? `<span>${m[4]}</span>` : ""}</div>
-      <div><div class="nm">${e.fav ? "★ " : ""}${esc(d.com)}<small>${esc(d.prov)}</small></div><div class="sub">${esc(e.st || (d.sl ? "shortlist" : "preferito"))}${e.ck.length ? ` · checklist ${e.ck.length}/${CK.length}` : ""}${d.vinc ? ` · <span style="color:var(--bad)">${esc(d.vinc)}</span>` : ""}</div></div>
-      <div class="r">${keur(d.om)}<div class="sub">${d.gg === 0 ? "oggi" : d.gg === 1 ? "domani" : `fra ${d.gg} gg`}</div></div></div>`; }).join("")}</div>`; }).join("")
-    : '<p class="empty">Nessuna scadenza nei prossimi 45 giorni.</p>';
-}
-$("#scadb").addEventListener("click", ev => { const tr = ev.target.closest("[data-k]"); if (!tr) return; vista("tutti"); apri(tr.dataset.k, true); });
-$("#ics").onclick = () => scaricaIcs(scadLotti(), "scadenze_aste.ics");
 
 // ---------- confronto ----------
-function tray() { const on = CMP.length > 0 && VIEW !== "cmp"; $("#tray").hidden = !on; document.body.classList.toggle("tray-on", on); $("#trayN").textContent = CMP.length; }
-$("#trayGo").onclick = () => vista("cmp");
-$("#trayCl").onclick = () => { const k = [...CMP]; CMP = []; LS.set("as-cmp", CMP); k.forEach(refreshCard); tray(); };
-async function confronto() {
-  const L = CMP.map(k => BYK[k]).filter(Boolean);
-  if (!L.length) { $("#cmpb").innerHTML = '<p class="empty">Tocca «⇄ Confronta» su 2-4 lotti per vederli qui fianco a fianco.</p>'; return; }
-  $("#cmpb").innerHTML = '<p class="sub">Carico le schede…</p>';
-  await Promise.all(L.map(det));
-  const V2 = L.map(V);
-  const righe = [["Punteggio", d => d.p, "hi", v => Math.round(v)], ["Offerta minima", d => d.om, "lo", keur], ["Asta attesa", d => d.agg, "lo", keur],
-    ["Costo totale", d => d.costo, "lo", keur], [LAV ? "Valore da rinnovato" : "Valore com'è", d => d.valore ?? d.vpost, "hi", keur], ["Sconto sul mercato", d => d.sconto, "hi", pct],
-    ["Margine netto", d => d.marg, "hi", keur], ["ROI flip", d => d.roi, "hi", pct], ["Rendimento affitto", d => d.rend, "hi", pct],
-    ["Prezzo max flip", d => d.pmf, "hi", keur], ["Superficie", d => d.mq, "hi", v => Math.round(v) + " mq"], ["Costo al metro", d => d.costo && d.mq ? d.costo / d.mq : null, "lo", v => num(v) + " €/mq"],
-    ["Lavori", d => d.clav, "lo", (v, d) => keur(v) + " · " + (d.lav || "")], ["Aste precedenti", d => d.nprec, "hi", v => v],
-    ["Rivendita (mesi)", d => d.liq ? d.liq.mesi_max : null, "lo", (v, d) => `${d.liq.mesi_min}-${v}`], ["Giorni al termine", d => d.gg, null, v => v],
-    ["Concorrenza", d => d.conc, "tx"], ["Occupazione", d => d.occ, "tx"], ["Vincoli", d => d.vinc || "nessuno trovato", "tx"],
-    ["Località", d => d.loc && d.loc.tipi.length ? d.loc.tipi.join(", ") : "—", "tx"], ["Strategia", d => d.strat, "tx"],
-    ["Pro", d => (d.pro || []).join(" · "), "tx"], ["Contro", d => (d.contro || []).join(" · "), "tx"]];
-  const head = `<tr><th></th>${L.map((d, i) => `<td>${d.f0 || (d.foto || [])[0] ? `<img src="${img(d.f0 || d.foto[0], 400)}" alt="" onerror="this.remove()">` : ""}${esc(d.com)} <span class="sub">${esc(d.prov)}</span>
-    <div><button class="x" data-open="${esc(d.k)}">apri</button> <button class="x" data-rm="${esc(d.k)}">togli</button></div></td>`).join("")}</tr>`;
-  const body = righe.map(([nome, f, dir, fmt]) => {
-    const vs = V2.map(f), nums = vs.filter(v => typeof v === "number");
-    const best = dir === "hi" ? Math.max(...nums) : dir === "lo" ? Math.min(...nums) : null, worst = dir === "hi" ? Math.min(...nums) : dir === "lo" ? Math.max(...nums) : null;
-    return `<tr><th>${nome}</th>${vs.map((v, i) => { if (dir === "tx") return `<td class="tx">${esc(v ?? "n.d.")}</td>`;
-      const c = nums.length > 1 && typeof v === "number" ? (v === best ? "best" : v === worst ? "worst" : "") : "";
-      return `<td class="${c}">${v == null ? "n.d." : esc(fmt ? fmt(v, V2[i]) : v)}</td>`; }).join("")}</tr>`; }).join("");
-  $("#cmpb").innerHTML = `<div class="tl-head"><p class="sub">Verde = migliore, rosso = peggiore sulla riga. Numeri ${LAV ? "con i lavori" : "per rivendere com'è"}, con lo stato e il prezzo che hai scelto tu, se li hai scelti.</p></div>
-  <div class="cmpw"><table class="cmpt"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+async function pConfronto() {
+  const L = CMP.map(k => BYK[k]).filter(Boolean), el = $("#pagina");
+  if (!L.length) { el.innerHTML = '<div class="ph"><h2>Confronto</h2></div><div class="vuoto"><p>Tocca «Confronta» nella scheda di due, tre o quattro lotti per vederli qui fianco a fianco.</p></div>'; return; }
+  await Promise.all(L.map(dettagli));
+  const R = [["Punteggio", (d, v) => v.p, 1, Math.round], ["Offri al massimo", (d, v) => v.max, 1, v => v ? keur(v) : "nessuna"], ["Offerta minima", d => d.om, -1, keur], ["Prezzo probabile", (d, v) => v.P, -1, keur], ["Spendi in tutto", (d, v) => v.cf, -1, keur], ["Vale", (d, v) => v.valore, 1, (x, d, v) => `${keur(x)}<small>${keur(v.lo)} – ${keur(v.hi)}</small>`],
+    ["Guadagno netto", (d, v) => v.marg, 1, keur], ["Guadagni almeno il 20%", (d, v) => v.p20, 1, pct], ["Ci perdi", (d, v) => v.perdi, -1, pct], ["Vinci al tuo massimo", (d, v) => v.vinci, 1, pct], ["Rendimento da affitto", (d, v) => v.rend, 1, pct],
+    ["Superficie", d => d.mq, 1, v => Math.round(v) + " mq"], ["Costo al metro", (d, v) => d.mq ? v.cf / d.mq : null, -1, v => num(v) + "\u00a0€/mq"], ["Rivendita", d => d.liq && d.liq.mesi_max, -1, (x, d) => `${d.liq.mesi_min}–${x} mesi`], ["Aste andate deserte", d => d.nprec, 0, String], ["Scade tra", d => giorni(d), 0, v => v + " giorni"],
+    ["Occupazione", d => d.occ], ["Vincoli", d => d.vinc || "nessuno trovato"], ["A favore", d => d.pro.join(", ")], ["Contro", d => d.contro.join(", ")]];
+  el.innerHTML = `<div class="ph"><h2>Confronto</h2><button class="btn" data-svuota>Svuota</button></div><div class="cmpw"><table class="cmp"><thead><tr><th></th>${L.map(d => `<td><button class="lk" data-k="${esc(d.k)}">${esc(d.com)}</button> <small>${esc(d.prov)}</small><button class="btn ic" data-rm="${esc(d.k)}" aria-label="Togli ${esc(d.com)}">✕</button></td>`).join("")}</tr></thead><tbody>${R.map(([n, f, verso, fmt]) => {
+    const x = L.map(d => f(d, V(d))), y = x.filter(z => typeof z === "number"), best = verso && y.length > 1 && Math.max(...y) !== Math.min(...y) ? (verso > 0 ? Math.max(...y) : Math.min(...y)) : null;
+    return `<tr><th>${n}</th>${x.map((z, i) => `<td class="${z === best && best !== null ? "best" : ""}">${z == null ? "n.d." : fmt ? fmt(z, L[i], V(L[i])) : esc(z)}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div><p class="nota">In grassetto il migliore di ogni riga. Scenario «${LAV ? "con lavori" : "com'è"}».</p>`;
 }
-$("#cmpb").addEventListener("click", ev => { const o = ev.target.closest("[data-open]"), r = ev.target.closest("[data-rm]");
-  if (o) apri(o.dataset.open, true); else if (r) { toggleCmp(r.dataset.rm); counts(); confronto(); } });
+$("#pagina").addEventListener("click", ev => { const k = ev.target.closest("[data-k]"), r = ev.target.closest("[data-rm]");
+  if (r || ev.target.closest("[data-svuota]")) { CMP = r ? CMP.filter(x => x !== r.dataset.rm) : []; LS.set("as-cmp", CMP); pConfronto(); testata(); } else if (k) apri(k.dataset.k); });
 
-// ---------- giro sopralluoghi: percorso su Google Maps tra i preferiti (vicino piu' vicino) ----------
-$("#giro").onclick = () => {
-  const pts = LIST.filter(d => d.lat != null).sort((a, b) => (a.gg ?? 999) - (b.gg ?? 999)).slice(0, 10);
-  if (!pts.length) return;
-  const dist = (a, b) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos(a.lat * Math.PI / 180));
-  const percorso = start => { const rest = [...pts], out = []; let cur = start;
-    while (rest.length) { rest.sort((a, b) => dist(cur, a) - dist(cur, b)); cur = rest.shift(); out.push(cur); } return out; };
-  const apriMaps = ord => { const c = d => `${d.lat},${d.lon}`, last = ord[ord.length - 1];
-    const u = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${c(last)}` + (ord.length > 1 ? `&waypoints=${encodeURIComponent(ord.slice(0, -1).map(c).join("|"))}` : "");
-    window.open(u, "_blank", "noopener"); toast(`Percorso con ${ord.length} lotti${LIST.length > 10 ? " (i 10 con il termine più vicino)" : ""}`); };
-  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => apriMaps(percorso({lat: p.coords.latitude, lon: p.coords.longitude})),
-    () => apriMaps(percorso(pts[0])), {timeout: 5000, maximumAge: 600000});
-  else apriMaps(percorso(pts[0]));
-};
-
-// ---------- viste e filtri ----------
-function vista(v) {
-  document.querySelectorAll("#views button").forEach(x => { x.classList.toggle("on", x.dataset.v === v); if (x.dataset.v === v && x.scrollIntoView) x.scrollIntoView({block: "nearest", inline: "nearest"}); });
-  const sc = v === "scad", cp = v === "cmp", lot = !sc && !cp;
-  $("#vlotti").hidden = !lot; $("#quickbar").hidden = !lot; $("#filtri").hidden = !lot || !FILT_OPEN; $("#radar").hidden = !lot; $("#info").hidden = !lot;
-  $("#scad").hidden = !sc; $("#cmp").hidden = !cp;
-  if (sc) { scad(); tray(); return; }
-  if (cp) { VIEW_PREV = VIEW; VIEW = "cmp"; tray(); confronto(); return; }
-  VIEW = v; LS.set("as-vista", v); fitNext = true; render(); if (map) setTimeout(() => map.invalidateSize(), 50);
+// ---------- giro sopralluoghi: percorso su Google Maps tra i preferiti (dal piu' vicino) ----------
+function giro() {
+  const pts = LIST.filter(d => d.lat != null).sort((a, b) => (giorni(a) ?? 999) - (giorni(b) ?? 999)).slice(0, 10), dist = (a, b) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos(a.lat * Math.PI / 180));
+  const vai = da => { const rest = [...pts], o = []; let c = da; while (rest.length) { rest.sort((a, b) => dist(c, a) - dist(c, b)); o.push(c = rest.shift()); }
+    const x = d => `${d.lat},${d.lon}`; open(`https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${x(o[o.length - 1])}${o.length > 1 ? "&waypoints=" + encodeURIComponent(o.slice(0, -1).map(x).join("|")) : ""}`, "_blank", "noopener"); };
+  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => vai({lat: p.coords.latitude, lon: p.coords.longitude}), () => vai(pts[0]), {timeout: 5000, maximumAge: 6e5}); else vai(pts[0]);
 }
-let VIEW_PREV = "davedere", FILT_OPEN = false;
-document.querySelectorAll("#views button").forEach(b => b.onclick = () => vista(b.dataset.v));
-function fillProv() { const r = val("reg"), s = $("#prov"), cur = s.value; s.length = 1;
-  [...new Set(D.filter(d => !r || d.reg === r).map(d => d.prov).filter(Boolean))].sort().forEach(p => s.add(new Option(p, p))); s.value = cur; }
-const FILTRI = ["q", "reg", "prov", "cmax", "pmin", "conc", "locf", "roundf", "liqf", "ord", "omi"];
-function salvaFiltri() { const f = {}; FILTRI.forEach(j => { const e = $("#" + j); f[j] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("as-filtri", f); LS.set("as-quick", [...Q]); }
-let tmr = null;
-FILTRI.forEach(i => $("#" + i).addEventListener(i === "q" || i === "cmax" || i === "pmin" ? "input" : "change", () => {
-  clearTimeout(tmr);
-  tmr = setTimeout(() => { if (i === "reg") fillProv(); fitNext = ["reg", "prov", "q"].includes(i); render(); salvaFiltri(); }, i === "q" ? 220 : 60);
-}));
-function quickUi() { $("#quick").innerHTML = QUICK.map(([k, t]) => `<button class="chip${Q.has(k) ? " on" : ""}" data-q="${k}">${t}</button>`).join(" "); }
-$("#quick").addEventListener("click", ev => { const b = ev.target.closest("[data-q]"); if (!b) return; const k = b.dataset.q; Q.has(k) ? Q.delete(k) : Q.add(k); quickUi(); fitNext = true; render(); salvaFiltri(); });
-$("#filtBtn").onclick = () => { FILT_OPEN = !FILT_OPEN; $("#filtri").hidden = !FILT_OPEN; };
-$("#resetFiltri").onclick = () => { FILTRI.forEach(i => { const e = $("#" + i); if (e.type === "checkbox") e.checked = false; else e.value = i === "ord" ? "p" : ""; }); Q.clear(); quickUi(); LS.set("as-filtri", {}); LS.set("as-quick", []); fillProv(); fitNext = true; render(); };
-$("#menuBtn").onclick = () => { $("#menu").hidden = !$("#menu").hidden; const v = Object.values(S);
-  $("#statoLocale").textContent = `Su questo dispositivo: ${v.filter(x => x.fav).length} preferiti, ${v.filter(x => x.visto).length} visti, ${v.filter(x => x.st === "scartato").length} scartati, ${v.filter(x => x.note).length} note, ${v.filter(x => (x.ck || []).length).length} checklist iniziate, ${v.filter(x => x.pm).length} prezzi verificati.`; };
-$("#exp").onclick = () => {
-  const lotti = {};
-  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto || l.sf !== undefined || l.pm !== undefined || (l.ck || []).length)) lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...((l.ck || []).length ? {ck: l.ck} : {}), ts: l.ts}; }
-  const a = document.createElement("a"), o = new Date();
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({versione: 1, esportato: o.toISOString(), lotti}, null, 1)], {type: "application/json"}));
-  a.download = `decisioni_tablet_${o.getFullYear()}-${String(o.getMonth() + 1).padStart(2, "0")}-${String(o.getDate()).padStart(2, "0")}.json`;
-  document.body.append(a); a.click(); a.remove();
-  toast(`${Object.keys(lotti).length} lotti esportati: copia il file nella cartella AsteScout del PC`);
-};
-$("#imp").onchange = async ev => {   // ripristina un backup (file esportato da questo o da un altro dispositivo)
+
+// ---------- navigazione ----------
+function pannello(p) { $("#app").dataset.pane = p; testata(); mappaPronta(); }
+function sezione(v, disegna = true) {
+  const m = v === "mappa"; if (m) v = SEZ === "preferiti" ? "preferiti" : "lotti";
+  const pag = v === "scad" || v === "cmp", cambia = SEZ !== v; SEZ = v;
+  if (SEL && disegna) { history.replaceState(null, "", location.pathname + location.search); nascondi(); }
+  $("#pagina").hidden = !pag; document.body.classList.toggle("inpagina", pag);
+  $("#app").dataset.pane = m ? "map" : "list";
+  if (pag) { $("#pagina").scrollTop = 0; v === "scad" ? pScadenze() : pConfronto(); testata(); } else if (cambia) render(true); else testata();
+  mappaPronta();
+}
+$$("#nav button, #tabbar button").forEach(b => b.onclick = () => sezione(b.dataset.v));
+$("#stati").onclick = ev => { const b = ev.target.closest("[data-s]"); if (!b) return; STATO = b.dataset.s; LS.set("as-vista", STATO); render(true); $("#stati [aria-selected=true]")?.scrollIntoView({inline: "nearest", block: "nearest"}); };
+$("#attivi").onclick = ev => { if (ev.target.closest("[data-azz]")) azzera(); else { const b = ev.target.closest("[data-t]"); if (b) togliFiltro(b.dataset.t); } };
+$("#quanti").onclick = ev => ev.target.id === "giro" && giro();
+$("#ord").innerHTML = ORD.map(o => `<option value="${o[0]}">${o[1]}</option>`).join("");
+$("#ord").onchange = ev => { F.ord = ev.target.value; filtra(false); };
+let qtm = null; $("#q").oninput = ev => { clearTimeout(qtm); qtm = setTimeout(() => { F.q = ev.target.value; filtra(); }, 200); };
+function scenario(on) {
+  LAV = on; LS.set("as-lav", LAV); $$("#lav button").forEach(b => b.setAttribute("aria-pressed", (b.dataset.l === "1") === LAV));
+  render(false); if (SEL) scheda(); if (SEZ === "cmp") pConfronto(); if (SEZ === "scad") pScadenze();
+}
+$("#lav").onclick = ev => { const b = ev.target.closest("button"); if (b) { scenario(b.dataset.l === "1"); toast(LAV ? "Conti con i lavori: la rivendi rinnovata" : "Conti senza lavori: la rivendi com'è"); } };
+
+// ---------- fogli: filtri e menu ----------
+$$("dialog.foglio").forEach(d => d.addEventListener("click", ev => { if (ev.target === d || ev.target.closest("[data-x]")) d.close(); }));
+function foglioFiltri() {
+  const reg = [...new Set(D.map(d => d.reg).filter(Boolean))].sort(), prov = [...new Set(D.filter(d => !F.reg || d.reg === F.reg).map(d => d.prov).filter(Boolean))].sort();
+  const sel = (k, t, a) => `<label>${t}<select data-k="${k}"><option value="">Tutte</option>${a.map(x => `<option${F[k] === x ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`;
+  $("#filtri").innerHTML = `<div class="fh"><h2>Filtri</h2><button class="btn ic" data-x aria-label="Chiudi">✕</button></div>
+  <div class="scelta">${QUICK.map(x => `<button data-q="${x[0]}" aria-pressed="${Q.has(x[0])}">${x[1]}</button>`).join("")}<button data-omi aria-pressed="${!!F.omi}">Con superficie nota</button></div>
+  <div class="due">${sel("reg", "Regione", reg)}${sel("prov", "Provincia", prov)}<label>Spesa totale fino a<input type="number" inputmode="numeric" data-k="cmax" step="5000" placeholder="€" value="${F.cmax || ""}"></label><label>Punteggio da<input type="number" inputmode="numeric" data-k="pmin" min="0" max="100" placeholder="0" value="${F.pmin || ""}"></label></div>
+  ${Object.entries(OPZ).map(([k, o]) => `<fieldset><legend>${o[0]}</legend><div class="scelta">${o[1].map(x => `<button data-o="${k}" data-v="${x[0]}" aria-pressed="${F[k] === x[0]}">${x[1]}</button>`).join("")}</div></fieldset>`).join("")}
+  <div class="ff"><button class="btn" data-azz>Togli tutti</button><button class="btn pr" data-x>Mostra ${num(LIST.length)} lotti</button></div>`;
+}
+$("#filtBtn").onclick = () => { foglioFiltri(); $("#filtri").showModal(); };
+$("#filtri").addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b || b.dataset.x !== undefined) return;
+  if (b.dataset.q) Q.has(b.dataset.q) ? Q.delete(b.dataset.q) : Q.add(b.dataset.q); else if (b.dataset.o) F[b.dataset.o] = F[b.dataset.o] === b.dataset.v ? "" : b.dataset.v; else if (b.dataset.omi !== undefined) F.omi = !F.omi; else if (b.dataset.azz !== undefined) { azzera(); return foglioFiltri(); }
+  const y = $("#filtri").scrollTop; filtra(); foglioFiltri(); $("#filtri").scrollTop = y; });
+$("#filtri").addEventListener("change", ev => { const k = ev.target.dataset.k; if (!k) return; F[k] = ev.target.value; if (k === "reg") delete F.prov; filtra(); foglioFiltri(); });
+function foglioMenu() {
+  const v = Object.values(S), n = f => v.filter(f).length, t = document.documentElement.dataset.tema;
+  $("#menu").innerHTML = `<div class="fh"><h2>Menu</h2><button class="btn ic" data-x aria-label="Chiudi">✕</button></div>
+  <fieldset><legend>Tema</legend><div class="temi">${TEMI.map(([k, nome, c]) => `<button data-tema-k="${k}" aria-pressed="${k === t}"><i>${c.map(x => `<b style="background:${x}"></b>`).join("")}</i>${nome}</button>`).join("")}</div></fieldset>
+  <fieldset><legend>Le tue scelte</legend><p class="nota">Su questo dispositivo: ${n(x => x.fav)} preferiti, ${n(x => x.visto)} visti, ${n(x => x.st === "scartato")} scartati, ${n(x => x.note)} con note, ${n(x => x.pm)} prezzi verificati. Copia il backup nella cartella AsteScout del PC per portarle nella classifica e nell'Excel.</p>
+  <div class="lks"><button class="btn" data-exp>Salva backup</button><label class="btn">Ripristina backup<input type="file" id="imp" accept="application/json,.json" hidden></label></div></fieldset>
+  <fieldset><legend>Come leggere i numeri</legend><dl class="aiuto"><dt>Punteggio</dt><dd>Da 65 in su è un'occasione, da 50 interessante, da 35 al limite. Pesa soprattutto la probabilità di guadagnare almeno il 20% netto.</dd><dt>Vale</dt><dd>Mette insieme i prezzi OMI di zona e la stima del perito. Il valore vero sta nella forbice circa 2 volte su 3.</dd><dt>Spendi in tutto</dt><dd>Prezzo d'asta probabile, imposte, spese, arretrati, IMU, condominio e utenze fino alla rivendita. Lavori solo se scegli «Con lavori».</dd><dt>Offri al massimo</dt><dd>Oltre quella cifra il guadagno scende sotto il 20%, contando un valore prudente.</dd><dt>Da verificare</dt><dd>Lotti che diventano un'occasione se i controlli vanno bene: gli annunci confermano i prezzi OMI, o il problema segnalato in perizia si risolve. Con un punto dubbio aperto il punteggio non supera 64.</dd></dl><p class="nota">Stime automatiche, non consulenza: prima di offrire leggi perizia e avviso.</p></fieldset>
+  <p class="nota">Dati del ${esc(AGG)}. <button class="lk" data-ricarica>Cerca dati nuovi</button></p>`;
+}
+$("#menuBtn").onclick = () => { foglioMenu(); $("#menu").showModal(); };
+$("#menu").addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.temaK) { tema(b.dataset.temaK); foglioMenu(); } else if (b.dataset.exp !== undefined) backup(); else if (b.dataset.ricarica !== undefined) location.reload(); });
+function backup() {
+  const lotti = {}, o = new Date();
+  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto || l.sf !== undefined || l.pm !== undefined || l.vf !== undefined || (l.ck || []).length))
+    lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...(l.vf !== undefined ? {vf: l.vf} : {}), ...((l.ck || []).length ? {ck: l.ck} : {}), ts: l.ts}; }
+  scarica(JSON.stringify({versione: 1, esportato: o.toISOString(), lotti}, null, 1), "application/json", `decisioni_tablet_${o.getFullYear()}-${String(o.getMonth() + 1).padStart(2, "0")}-${String(o.getDate()).padStart(2, "0")}.json`);
+  toast(`Backup di ${Object.keys(lotti).length} lotti salvato nei Download`);
+}
+$("#menu").addEventListener("change", async ev => { if (ev.target.id !== "imp") return;
   try {
     const j = JSON.parse(await ev.target.files[0].text()); let n = 0;
     for (const [k, l] of Object.entries(j.lotti || {})) {
-      const cur = S[k] || {};
-      if (cur.ts && l.ts && cur.ts > l.ts) continue;   // vince la modifica piu' recente
-      S[k] = {...cur, fav: !!l.fav, st: l.stato || undefined, note: l.note || cur.note, visto: l.visto || cur.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...(l.ck ? {ck: l.ck} : {}), ts: l.ts || cur.ts}; n++;
+      const c = S[k] || {}; if (c.ts && l.ts && c.ts > l.ts) continue;   // vince la modifica piu' recente
+      S[k] = {...c, fav: !!l.fav, st: l.stato || undefined, note: l.note || c.note, visto: l.visto || c.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...(l.vf !== undefined ? {vf: l.vf} : {}), ...(l.ck ? {ck: l.ck} : {}), ts: l.ts || c.ts}; n++;
     }
-    LS.set("as-stato", S); D.forEach(d => d._vk = null); render(); toast(`${n} lotti ripristinati dal backup`);
-  } catch (e) { toast("File di backup non valido"); }
-  ev.target.value = "";
-};
-addEventListener("online", () => $("#off").hidden = true); addEventListener("offline", () => $("#off").hidden = false);
+    LS.set("as-stato", S); D.forEach(d => d._vk = null); render(); foglioMenu(); toast(`${n} lotti ripristinati`);
+  } catch (e) { toast("Questo file non è un backup valido"); } });
 
-async function start() {
-  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}   // chiede ad Android di non cancellare i dati locali
-  initMap(); quickUi();
-  fetch("dati.json?probe=" + Date.now(), {method: "HEAD", cache: "no-store"}).then(r => { $("#off").hidden = r.ok; }).catch(() => { $("#off").hidden = false; });
-  let j;
-  try { j = await (await fetch("dati.json", {cache: "no-store"})).json(); }
-  catch (e) { $("#agg").textContent = "dati non disponibili: apri l'app una volta con internet"; return; }
-  D = j.lotti; AGG = j.agg; NB = j.nb || 40; MOD2 = (j.mod || 1) >= 2; PAR = j.par || null; lavUi(); if ($("#lavBtn")) $("#lavBtn").hidden = !PAR; D.forEach(d => { BYK[d.k] = d; d.imm = d.imm || {}; d.probl = d.probl || []; d.pro = d.pro || []; d.contro = d.contro || []; d.cont = d.cont || []; d.mot = d.mot || []; });
+// ---------- tema ----------
+function tema(t) {
+  document.documentElement.dataset.tema = t; LS.set("as-tema2", t);
+  const cs = getComputedStyle(document.documentElement), g = v => cs.getPropertyValue(v).trim();
+  PAL = [g("--s1"), g("--s2"), g("--s3"), g("--s4")]; SFONDO = g("--bg"); INK = g("--ink");
+  if (leg) leg.innerHTML = [["Occasione", 3], ["Interessante", 2], ["Al limite", 1], ["Debole", 0]].map(x => `<span><i style="background:${PAL[x[1]]}"></i>${x[0]}</span>`).join("");
+  $('meta[name="theme-color"]').content = SFONDO;
+  for (const k in markers) if (BYK[k]) markers[k].setStyle(stile(BYK[k]));
+}
+
+// ---------- avvio ----------
+async function avvia() {
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}   // chiede ad Android di non cancellare le scelte
+  creaMappa(); tema(LS.get("as-tema2", "ardesia"));
+  let j = window.DATI;
+  if (!j) try { j = await (await fetch("dati.json", {cache: "no-store"})).json(); } catch (e) { $("#agg").textContent = ""; $("#list").innerHTML = '<div class="vuoto"><p>Non riesco a caricare i dati. Apri l\'app una volta con internet: poi funziona anche senza.</p></div>'; return; }
+  if ((j.mod || 1) < 4) { $("#list").innerHTML = '<div class="vuoto"><p>I dati sono della versione precedente: si aggiornano con la prossima run del PC.</p></div>'; return; }
+  D = j.lotti; AGG = j.agg; NB = j.nb || 40; PAR = j.par;
+  for (const d of D) { BYK[d.k] = d; d.com = d.com || "Comune da verificare"; d.prov = d.prov || ""; d.occ = d.occ || "n.d."; }
   CMP = CMP.filter(k => BYK[k]);
-  $("#agg").textContent = "dati del " + AGG;
+  const m = /(\d+)\/(\d+)\/(\d+) (\d+):(\d+)/.exec(AGG), eta = m ? Math.floor((Date.now() - new Date(m[3], m[2] - 1, m[1], m[4], m[5])) / 864e5) : 0;
+  $("#agg").textContent = m ? `Dati del ${+m[1]} ${MESI[m[2] - 1]}` : ""; $("#agg").title = AGG;
+  const av = [!navigator.onLine && "Sei senza internet: vedi gli ultimi dati salvati.", eta >= 5 && `Dati di ${eta} giorni fa: la run sul PC non è partita.`].filter(Boolean).join(" ");
+  $("#avviso").textContent = av; $("#avviso").hidden = !av;
   const cur = LS.get("as-keys-cur", null);
   if (!cur || cur.agg !== AGG) { if (cur) LS.set("as-keys-prev", cur.keys); LS.set("as-keys-cur", {agg: AGG, keys: D.map(d => d.k)}); }
-  const prev = LS.get("as-keys-prev", null); const pv = new Set(prev || []);
-  NEW = new Set(prev ? D.map(d => d.k).filter(k => !pv.has(k)) : []);
-  [...new Set(D.map(d => d.reg).filter(Boolean))].sort().forEach(r => $("#reg").add(new Option(r, r)));
-  const f = LS.get("as-filtri", {});
-  if (f.sl) { Q.add("sl"); quickUi(); }   // il vecchio "solo shortlist" ora e' un filtro rapido
-  FILTRI.forEach(i => { if (f[i] === undefined) return; const e = $("#" + i); if (e.type === "checkbox") e.checked = f[i]; else if (i !== "prov") e.value = f[i]; });
-  fillProv(); if (f.prov) $("#prov").value = f.prov;
-  const v0 = LS.get("as-vista", "davedere");
-  vista(["scad", "cmp"].includes(v0) ? "davedere" : v0);
-  // se Android ha chiuso la pagina mentre usavi altre app, riparti dal lotto e dal punto in cui eri
-  const ks = sessionStorage.getItem("as-sel"), y = +sessionStorage.getItem("as-y") || 0;
-  if (ks && BYK[ks] && LIST.some(x => x.k === ks)) apri(ks, true); else if (y) window.scrollTo(0, y);
-  // in sottofondo (senza leggerle) scarica le schede: cosi' restano disponibili anche offline
-  if (LS.get("as-det-agg", "") !== AGG) setTimeout(async () => { for (let b = 0; b < NB; b++) { if (!navigator.onLine) break; try { await fetch(`det/${b}.json`); } catch (e) { break; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG); } }, 6000);
+  const prev = LS.get("as-keys-prev", null), pv = new Set(prev || []); NEW = new Set(prev ? D.filter(d => !pv.has(d.k)).map(d => d.k) : []);
+  if (F.sl) { Q.add("sl"); delete F.sl; }
+  if (F.ord === "sconto") F.ord = "p";
+  if (STATO === "preferiti") { SEZ = "preferiti"; STATO = "davedere"; } if (!STATI.some(s => s[0] === STATO)) STATO = "davedere";
+  $("#q").value = F.q || ""; $$("#lav button").forEach(b => b.setAttribute("aria-pressed", (b.dataset.l === "1") === LAV));
+  render(true);
+  // riparti dal lotto aperto (Android puo' aver chiuso la pagina) o da quello nel link
+  const id = +location.hash.slice(1), h = id && D.find(d => d.id === id), k = h ? h.k : sessionStorage.getItem("as-sel");
+  if (k && BYK[k]) { history.replaceState(null, "", location.pathname + location.search); apri(k); }
+  if (!window.DATI && LS.get("as-det-agg", "") !== AGG + "|4") setTimeout(async () => {   // scarica le schede in sottofondo: cosi' ci sono anche offline
+    for (let b = 0; b < NB && navigator.onLine; b++) { try { await fetch(`det/${b}.json`); } catch (e) { return; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG + "|4"); } }, 6000);
 }
-// ---------- temi ----------
-function tema(t) { document.documentElement.dataset.tema = t; LS.set("as-tema2", t); leggiTema();
-  document.querySelectorAll("#temi button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
-  for (const k in markers) if (BYK[k]) markers[k].setStyle(stile(BYK[k]));
-  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); }
-$("#temi").innerHTML = TEMI.map(([t, n, c]) => `<button data-t="${t}"><i>${c.map(x => `<b style="background:${x}"></b>`).join("")}</i>${n}</button>`).join("");
-$("#temi").onclick = ev => { const b = ev.target.closest("button[data-t]"); if (b) tema(b.dataset.t); };
-// ---------- pulsanti su/giu' ----------
-let selVis = false, selIO = null;
-function fabs() {
-  $("#fabMap").hidden = scrollY < 500;
-  $("#fabSel").hidden = !SEL || selVis || $("#vlotti").hidden || !cardEl(SEL);
-  if (selIO) { selIO.disconnect(); const el = SEL && cardEl(SEL); if (el) selIO.observe(el); }
-}
-if ("IntersectionObserver" in window) selIO = new IntersectionObserver(en => { selVis = en[0].isIntersecting; fabs(); });
-$("#fabMap").onclick = () => window.scrollTo(0, 0);
-$("#fabSel").onclick = () => { const el = SEL && cardEl(SEL); if (el) vaiA(el); };
-let ytm = null, fabUp = false;
-addEventListener("scroll", () => { const up = scrollY >= 500; if (up !== fabUp) { fabUp = up; fabs(); } clearTimeout(ytm); ytm = setTimeout(() => sessionStorage.setItem("as-y", String(Math.round(scrollY))), 300); }, {passive: true});
-if ("serviceWorker" in navigator) {   // quando arriva una versione nuova dell'app, ricarica una volta da sola
-  const primo = !navigator.serviceWorker.controller; let ric = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!primo && !ric) { ric = true; location.reload(); } });
+addEventListener("resize", () => { clearTimeout(qtm); qtm = setTimeout(mappaPronta, 150); });
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {   // versione nuova dell'app: ricarica una volta da sola
+  const primo = !navigator.serviceWorker.controller; let fatto = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!primo && !fatto) { fatto = true; location.reload(); } });
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
-tema(LS.get("as-tema2", "ardesia"));
-start();
-$("#lavBtn") && ($("#lavBtn").onclick = () => setLav(!LAV));
-window.AS = {markers: () => markers, LIST: () => LIST, layer: () => layer, V, apri, calcola, valuta, BYK: () => BYK, setPar: p => { PAR = p; }};   // solo per i test automatici
+avvia();
+window.AS = {get LIST() { return LIST; }, get D() { return D; }, BYK, V, conto, apri, chiudi, sezione, verifiche, get PAR() { return PAR; }};   // per i test automatici
 }
