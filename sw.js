@@ -1,5 +1,5 @@
 // Chef Moha service worker: app offline, dati aggiornati appena c'e' rete, tile della mappa gia' viste salvate.
-const V = "as-app-cda62d1772", TILES = "as-tiles", MAX_TILES = 1200, IMG = "as-img", MAX_IMG = 500;   // ~25 MB + ~10 MB di copertine
+const V = "as-app-5d18d6648d", TILES = "as-tiles", MAX_TILES = 1200, IMG = "as-img", MAX_IMG = 500;   // ~25 MB + ~10 MB di copertine
 const SHELL = ["./", "index.html", "app.js", "valuta.js", "app.css", "leaflet.js", "leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png", "fonts/InstrumentSerif-normal-400.woff2", "fonts/InstrumentSerif-italic-400.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== TILES && k !== IMG).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -29,6 +29,16 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (u.origin !== location.origin) return;
+  if (u.pathname.includes("/foto/")) {   // foto prese dai PDF: quelle gia' viste restano anche offline
+    e.respondWith(caches.open(IMG).then(async c => {
+      const hit = await c.match(e.request);
+      if (hit) return hit;
+      const r = await fetch(e.request);
+      if (r.ok) { c.put(e.request, r.clone()); trim(IMG, MAX_IMG); }
+      return r;
+    }));
+    return;
+  }
   if (u.pathname.endsWith("sw.js")) return;
   if (u.pathname.endsWith("dati.json") || u.pathname.includes("/det/")) {   // dati: prima la rete, poi la copia salvata
     const key = u.pathname.endsWith("dati.json") ? "dati.json" : "det/" + u.pathname.split("/det/")[1];

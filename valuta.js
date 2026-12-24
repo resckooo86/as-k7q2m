@@ -49,7 +49,7 @@ const Valuta = (() => {
     if (B) {
       let e = v <= 4 ? B * interp(par.sf, v) : B + (PL - B) * Math.min(1, v - 4);
       e = Math.min(e, Math.max(PL - eurLav * (1 + par.imp), B * par.fmin));
-      O = mq * e; ratio = PL / e; lavori = mq * eurLav * (1 + par.imp);
+      const al = vm.al || 0; O = mq * e + al; ratio = (mq * PL + al) / O; lavori = mq * eurLav * (1 + par.imp);
       vO = (pm ? par.vpm : vm.vz) + vm.vq + (auto ? vm.vs : 0);
     }
     let w, l, varr, gap = null;

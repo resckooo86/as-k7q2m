@@ -8,7 +8,7 @@ const eur = v => v == null ? "n.d." : num(v) + "\u00a0€";
 const keur = v => v == null ? "n.d." : Math.abs(v) >= 1000 ? (v < 0 ? "−" : "") + (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 9950 ? 0 : 1).replace(".", ",").replace(",0", "") + "k\u00a0€" : num(v) + "\u00a0€";
 const piu = v => (v > 0 ? "+" : "") + keur(v);
 const pct = v => v == null ? "n.d." : Math.round(v * 100) + "%";
-const prob = v => v == null ? "n.d." : v < .01 ? "meno dell'1%" : v > .99 ? "oltre il 99%" : pct(v);
+const prob = v => v == null ? "n.d." : v < .05 ? "meno del 5%" : v > .95 ? "oltre il 95%" : pct(v);
 const nome = s => s && s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s'.-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : s || "";   // il PVP scrive molti nomi in maiuscolo
 const km = v => v == null ? "n.d." : String(v).replace(".", ",") + " km";
 const DATA = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/;
@@ -68,12 +68,13 @@ function V(d) {
     v = conto(d);
     const o = opz(d);
     v.pot = Valuta.calcola(d.vm, PAR, {...o, soloOmi: true, verificato: true}).p;
-    if (d.vm.cap === 30) v.strat = "bloccata: " + (d.vinc || "vincolo");
+    if (d.vm.cap === 30) v.strat = "bloccata: " + (d.qv || d.vinc || "vincolo");
   }
   d._vk = sig; d._v = v; return v;
 }
 // prezzo da cui partono i conti della scheda: la tua offerta oppure quello probabile, arrotondato alle centinaia
 const prezzo = d => OFFERTA ?? Math.max(d.om, Math.round(V(d).P / 100) * 100);
+const nAsta = d => `${d.nasc ? "almeno " : ""}${(d.nprec || 0) + (d.nasc || 0) + 1}ª asta`;   // nasc: aste deserte ricavate dal prezzo
 const bloccato = d => !!d.vm && d.vm.cap === 30;
 const FASCE = [[65, "Occasione", "a"], [50, "Interessante", "b"], [35, "Al limite", "c"], [-1, "Debole", "d"]];
 const fascia = (d, v = V(d)) => bloccato(d) ? [0, "Bloccato", "x"] : FASCE.find(f => v.p >= f[0]);
@@ -97,10 +98,10 @@ const urg = d => { const g = giorni(d); return g == null || g < 0 ? "" : g <= 7 
 
 // ---------- filtri ----------
 const QUICK = [["sl", "In shortlist", d => d.sl], ["nov", "Senza vincoli", d => !d.vinc], ["lib", "Libere", d => d.occ === "libero"], ["foto", "Con foto", d => d.nf > 0],
-  ["rib", "Già ribassate", d => (d.nprec || 0) >= 1], ["urg", "Scade entro 14 giorni", d => { const g = giorni(d); return g != null && g <= 14; }], ["pv", "Prezzo verificato da me", d => !!pmDi(d)]];
+  ["rib", "Già ribassate", d => (d.nprec || 0) + (d.nasc || 0) >= 1], ["urg", "Scade entro 14 giorni", d => { const g = giorni(d); return g != null && g <= 14; }], ["pv", "Prezzo verificato da me", d => !!pmDi(d)]];
 const OPZ = {
   conc: ["Concorrenza", [["bassa", "Bassa"], ["media", "Media"], ["alta", "Alta"]], (d, x) => d.conc === x],
-  roundf: ["Numero d'asta", [["1", "1ª"], ["2", "2ª"], ["3", "3ª"], ["4", "4ª o oltre"]], (d, x) => x === "r" ? d.nprec >= 1 : x === "4" ? d.nprec >= 3 : (d.nprec || 0) + 1 === +x],
+  roundf: ["Numero d'asta", [["1", "1ª"], ["2", "2ª"], ["3", "3ª"], ["4", "4ª o oltre"]], (d, x) => { const n = (d.nprec || 0) + (d.nasc || 0); return x === "r" ? n >= 1 : x === "4" ? n >= 3 : n + 1 === +x; }],
   liqf: ["Rivendita entro", [["1", "6 mesi"], ["2", "9 mesi"], ["3", "12 mesi"]], (d, x) => d.liq && d.liq.mesi_max <= [0, 6, 9, 12][x]],
   locf: ["Località", [["vac", "Vacanza"], ["mare", "Mare"], ["lago", "Lago"], ["montagna", "Montagna"]], (d, x) => d.loc && (x === "vac" ? d.loc.tipi.length > 0 : d.loc.tipi.includes(x))]};
 const ORD = [["p", "punteggio", (d, v) => -v.p], ["pot", "punteggio se i controlli vanno bene", (d, v) => -v.pot], ["p20", "probabilità di guadagno", (d, v) => -v.p20], ["marg", "guadagno netto", (d, v) => -v.marg],
@@ -135,7 +136,7 @@ function azzera() { F = F.ord ? {ord: F.ord} : {}; Q.clear(); AREA = false; $("#
 function filtra(fit = true) { LS.set("as-filtri", F); LS.set("as-quick", [...Q]); render(fit && !AREA); }
 
 // ---------- elenco ----------
-const img = (u, w) => `https://wsrv.nl/?url=${encodeURIComponent(u)}&w=${w}&output=jpg&q=78`;
+const img = (u, w) => u.startsWith("data:") ? u : `https://wsrv.nl/?url=${encodeURIComponent(u)}&w=${w}&output=jpg&q=78`;
 const iniziali = s => (s || "?").split(/[\s'-]+/).filter(w => w.length > 2 || /^[A-Z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
 // Mini grafico: sopra quanto spendi in tutto, sotto la forbice del valore. Se la forbice sta a destra della barra, ci guadagni.
 function mini(v) {
@@ -151,17 +152,20 @@ function riga(d) {
   if (d.occ.startsWith("occ")) tg.push('<b class="t">occupato</b>');
   if (pmDi(d)) tg.push('<b class="t g">prezzo verificato</b>');
   return `<article class="riga${d.k === SEL ? " sel" : ""}${e.visto ? " visto" : ""}" data-k="${esc(d.k)}" tabindex="0">
-  <span class="cop">${esc(iniziali(d.com))}${d.f0 ? `<img loading="lazy" decoding="async" src="${img(d.f0, 240)}" alt="" onerror="this.remove()">` : ""}</span>
+  <span class="cop">${esc(iniziali(d.com))}${d.f0 ? `<img loading="lazy" decoding="async" src="${img(d.f0, 240)}" alt="" onerror="this.remove()">` : d.fc && !window.DATI ? `<img data-c="${d.id}" alt="">` : ""}</span>
   <span class="corpo"><span class="tit">${esc(d.com)} <small>${esc(d.prov)}</small></span>
-  <span class="meta">${d.mq ? Math.round(d.mq) + " mq" : "senza mq"} · ${(d.nprec || 0) + 1}ª asta · <span class="${urg(d)}">${quando(d).replace("scade ", "").replace("termine passato", "scaduta")}</span></span>
+  <span class="meta">${d.mq ? Math.round(d.mq) + " mq" : "senza mq"} · ${nAsta(d)} · <span class="${urg(d)}">${quando(d).replace("scade ", "").replace("termine passato", "scaduta")}</span></span>
   ${mini(v)}<span class="cifre"><span>costa <b>${keur(v.cf)}</b></span><span>vale <b>${keur(v.valore)}</b></span><span class="${v.marg >= 0 ? "g" : "r"}">${piu(v.marg)}<span class="net"> netti</span></span></span>
   ${tg.length ? `<span class="tags">${tg.join("")}</span>` : ""}</span>
   <span class="lato"><span class="voto ${f[2]}"><b>${Math.round(v.p)}</b><small>${f[1]}</small></span><button class="stella${e.fav ? " on" : ""}" data-a="fav" aria-pressed="${e.fav}" aria-label="Preferito">${e.fav ? "★" : "☆"}</button></span></article>`;
 }
 let io = null;
+// copertine prese dai PDF: si scaricano solo quando la riga sta per comparire
+const ioc = new IntersectionObserver(en => { for (const x of en) if (x.isIntersecting) { const i = x.target; ioc.unobserve(i); fetch(`foto/${i.dataset.c}-c.txt`).then(r => r.ok ? r.text() : Promise.reject()).then(b => i.src = "data:image/webp;base64," + b).catch(() => i.remove()); } }, {rootMargin: "400px"});
 function altri() {
   const p = LIST.slice(SHOWN, SHOWN + 40); SHOWN += p.length; $(".coda")?.remove();
   $("#list").insertAdjacentHTML("beforeend", p.map(riga).join("") + (SHOWN < LIST.length ? '<div class="coda"></div>' : ""));
+  document.querySelectorAll("#list img[data-c]:not([src])").forEach(i => ioc.observe(i));
   const s = $(".coda"); if (s) { io = io || new IntersectionObserver(en => en[0].isIntersecting && altri(), {root: null, rootMargin: "800px"}); io.disconnect(); io.observe(s); }
 }
 function render(fit) {
@@ -244,6 +248,7 @@ async function dettagli(d) {   // scheda completa: caricata solo quando serve (d
   for (const k of ["probl", "pro", "contro", "cont", "mot", "leggi", "foto", "storia", "inc", "concm"]) d[k] = d[k] || [];
   d.imm = d.imm || {};
   if (x) { Object.assign(d, x[d.k] || {}); d._det = true; }
+  if (d._det && d.fe && d.fe.n && !d.foto.length && !window.DATI) fetch(`foto/${d.id}.json`).then(r => r.json()).then(j => { d.foto = j.f.map(b => "data:image/webp;base64," + b); d.f0 = d.foto[0]; if (SEL === d.k) scheda(); }).catch(() => {});
   return d;
 }
 const sez = (t, h, n) => `<section class="sez"><h3>${t}${n ? ` <small>${n}</small>` : ""}</h3>${h}</section>`;
@@ -275,6 +280,7 @@ function esito(d, P) {
   $("#esito").innerHTML = `${grafico(d, r)}<dl class="cif">${t("Guadagno netto", eur(r.marg), r.marg >= 0 ? "g" : "r")}${t("Guadagni almeno il 20%", prob(r.p20))}${t("Ci perdi", prob(r.perdi), r.perdi > .25 ? "r" : "")}${t("Vinci fermandoti qui", prob(r.vinciCon(P)))}</dl>`;
 }
 function giudizio(d, v) {
+  if (d.qv) return `<b>Attenzione: si vende solo ${esc(d.qv)}.</b> I conti qui sotto valgono per la casa intera, quindi il punteggio è limitato a 30.`;
   if (bloccato(d)) return `Chi compra non entra in casa: c'è ${esc(d.vinc)} opponibile. Il punteggio è limitato a 30.`;
   if (!v.max || v.max < d.om) return `Al prezzo minimo è già cara: per guadagnare almeno il 20% ${v.max ? `dovresti pagarla ${eur(v.max)}, sotto l'offerta minima` : "non c'è un prezzo che funzioni"}.`;
   return `Conviene offrire <b>fino a ${eur(v.max)}</b>${v.max === v.pma && v.pma > v.pmf ? " se la affitti" : ""}. Fermandoti lì vinci ${Math.round(v.vinci * 100)} volte su 100.`;
@@ -296,6 +302,10 @@ function verifiche(d) {
   }
   if (d.occ.startsWith("occ") || (I.occupazione_perizia && I.occupazione_perizia.v.startsWith("occ"))) add("Chiedi al custode chi ci abita", "Con quale titolo e quando esce. Nel conto ci sono 6 mesi in più per liberarla.", p({mx: 18}), p({mx: 0}), 2);
   const lib = Valuta.calcola(d.vm, PAR, {...o, verificato: true}).p, vf = d.vm.ct ? `<button class="btn" data-a="vf">${vfDi(d) ? "Rimetti il limite" : "Ho verificato, è a posto"}</button>` : "";
+  if (d.per && d.per.q) add("Controlla se si vende la casa intera", `La tabella della perizia (p.${d.per.pag}) conta solo il ${Math.round(d.per.q * 100)}%. Nell'avviso deve esserci scritto «piena proprietà 1/1».${vf}`, v.p, lib, 70);
+  else if (d.ill) add("Apri la perizia: il PC non la legge", `È una scansione senza testo, quindi difetti, superficie e abusi non sono stati controllati. ${link(d.url, "Apri sul PVP")}${vf}`, v.p, lib, 60);
+  else if (d.vm.ct && !d.flag && d.mq) add("Controlla che cosa stai comprando", `${esc(d.vm.ct[0].toUpperCase() + d.vm.ct.slice(1))}.${d.vm.ct.includes("magazzini") ? " Si rivendono più lentamente e con altri prezzi." : ""}${vf}`, v.p, lib, 50);
+  if (d.per && d.per.anno && d.per.anno <= new Date().getFullYear() - 4) add(`La perizia è del ${d.per.anno}`, "Prezzi e stato della casa possono essere cambiati. Chiedi al custode foto recenti.", v.p, v.p, 4);
   if (d.flag) add("Leggi il punto segnalato in perizia", `<p>${esc(d.flag)}</p>${I.abuso ? `<q>${esc(I.abuso.e)}</q>` : ""}${vf}`, v.p, lib, fermo(d) ? 60 : 15);
   else if (I.conf_urbanistica && I.conf_urbanistica.v === "difforme" && !I.costo_regolarizzazione) add("Fatti dire quanto costa la sanatoria", `Difformità urbanistica (${esc(I.conf_urbanistica.f)}). Nel conto: ${eur(d.vm.sa)}.`, p({sa: 12000}), p({sa: 1000}));
   return out.sort((a, b) => b.s - a.s).slice(0, 4);
@@ -305,7 +315,7 @@ const slug = x => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u03
 const link = (u, t) => `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
 function prezzoForm(d) {
   const c = slug(d.com), mq = d.mq ? `&superficieMinima=${Math.round(d.mq * .7)}&superficieMassima=${Math.round(d.mq * 1.3)}` : "", pm = pmDi(d);
-  return `<p>${pm ? `Usi il tuo prezzo: ${num(pm)} €/mq, meno ${Math.round(PAR.tt * 100)}% di trattativa.` : `${d.vm.B ? `Per l'OMI una casa così in buono stato vale ${num(d.vm.B)} €/mq` : "OMI non disponibile"}${d.eperito ? `, il perito la stima ${num(d.eperito)} €/mq com'è` : ""}.`}</p>
+  return `<p>${pm ? `Usi il tuo prezzo: ${num(pm)} €/mq, meno ${Math.round(PAR.tt * 100)}% di trattativa.` : `${d.vm.B ? `Una casa così in buono stato qui vale circa ${num(d.vm.B)} €/mq (OMI corretta con i prezzi usati dai periti)` : "Quotazione OMI non disponibile"}${d.eperito ? `, il perito questa la stima ${num(d.eperito)} €/mq com'è` : ""}.`}</p>
   <div class="lks">${link(`https://www.immobiliare.it/vendita-case/${c}/?criterio=rilevanza${mq}`, "Immobiliare.it")}${link(`https://www.idealista.it/vendita-case/${c}/`, "Idealista")}${link(`https://www.immobiliare.it/mercato-immobiliare/${slug(d.reg)}/${c}/`, "Prezzi del comune")}${link(`https://www.google.com/search?q=${encodeURIComponent(`case in vendita ${d.com} ${d.ind || ""} ${d.mq ? Math.round(d.mq) + " mq" : ""}`)}`, "Google")}</div>${pmForm(d)}`;
 }
 const statoForm = d => { const s = sfDi(d); return `${d.imm.stato ? `<p>La perizia dice: <b>${esc(d.imm.stato.v)}</b> <small>${esc(d.imm.stato.f)}</small></p>` : ""}<div class="scelta" role="group" aria-label="Stato dell'immobile">${LIV.map(l => `<button data-a="sf" data-v="${l}" aria-pressed="${s === l}">${l}</button>`).join("")}${s ? '<button data-a="sf" data-v="">automatico</button>' : ""}</div>`; };
@@ -322,27 +332,36 @@ function perche(d) {   // da dove viene il punteggio
   const n = {guadagno: "Probabilità di guadagno", roi: "Resa sull'investimento", vincibile: "Probabilità di vincere", importo: "Importo del guadagno", liquidita: "Facilità di rivendita", rischio: "Assenza di rischi legali"};
   return `<details class="piega"><summary>Da dove viene il punteggio</summary><table class="voci">${Object.keys(n).map(k => `<tr><th>${n[k]}</th><td><span class="lin"><i style="width:${(100 * r.voci[k] / PAR.w[k]).toFixed(0)}%"></i></span></td><td>${Math.round(r.voci[k])} su ${PAR.w[k]}</td></tr>`).join("")}</table>${bloccato(d) || fermo(d) ? `<p>Punteggio massimo per questo lotto: ${d.vm.cap}${fermo(d) ? ", finché non verifichi" : ""}.</p>` : ""}</details>`;
 }
+const TC = {annuncio: "In vendita", asta: "Venduta all'asta", rogito: "Venduta"};
+function valore(d, r) {   // da dove viene il valore: perito, zona, prezzi citati, periti vicini
+  const o = d.omi, p = d.per, mq = d.vm.mq, vic = d.vic || [];
+  const tab = (h, R) => `<table class="tb"><thead><tr>${h.map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>${R.map(x => `<tr>${x.map(y => `<td>${y}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  return `${p ? sez("La stima del perito", tab(["", "mq", "€/mq", "valore"], p.r.map(x => [x.n, x.mq ? num(x.mq) : "", x.e ? num(x.e) : "", eur(x.v)]).concat([["<b>Totale</b>", "", "", `<b>${eur(p.M)}</b>`]], p.rid ? [[`Meno ${(p.det || []).join(" e ")} per lo stato o la posizione`, "", "", eur(-p.rid)]] : [])) + `<p class="nota">Perizia ${p.anno ? `del ${p.anno}, ` : ""}pagina ${p.pag}. È il valore di mercato${p.asta ? `, prima dello sconto d'asta del ${num(p.asta)}%` : ", prima dello sconto d'asta"}.${p.sicura ? "" : " Il totale non è ripetuto altrove: dai un'occhiata alla pagina."}</p>`) : ""}
+  ${d.cfr ? sez("Prezzi citati nella perizia", tab(["", "€/mq", "prezzo"], d.cfr.map(x => [`${TC[x.t]}${x.d ? ` <small>${esc(x.d)}</small>` : ""}${x.i ? `<small>${esc(x.i)}</small>` : ""}${x.ctu ? `<small>${Math.round(100 * x.p / x.ctu)}% della stima</small>` : ""}`, x.mq ? num(x.mq) : "", eur(x.p)])), "case simili trovate dal perito") : ""}
+  ${mq ? sez("Prezzo al metro", `${prezzoForm(d)}<table class="kv">${tr("Valore usato", num(r.va / mq) + " €/mq com'è")}${tr("Costo tuo", num(r.cf / mq) + " €/mq")}${o && o.min ? tr("OMI, stato normale", `${num(o.min)}–${num(o.max)} €/mq`, `${esc(o.tip || "")}, ${o.zona ? "zona " + esc(o.zona) : "media del comune"}, ${esc(o.sem || "")}`) : ""}${o && o.omin ? tr("OMI, stato ottimo", `${num(o.omin)}–${num(o.omax)} €/mq`) : ""}</table>${d.fb && !pmDi(d) ? `<p class="nota">${esc(d.fb)}</p>` : ""}`) : ""}
+  ${vic.length ? sez("Altri periti qui vicino", tab(["", "mq", "€/mq"], vic.map(x => { const y = D.find(z => z.id === x.id); return [`${y ? `<button class="lk" data-a="vic" data-v="${esc(y.k)}">${esc(x.com)}</button>` : esc(x.com)}<small>${x.km < 1 ? "meno di 1 km" : `${num(Math.round(x.km))} km`}${x.stato ? ", " + esc(x.stato) : ""}${x.anno ? ", " + x.anno : ""}</small>`, num(x.mq), num(x.p)]; })), "quanto stimano case all'asta della zona") : ""}`;
+}
 function tConto(d) {
   const r = conto(d, prezzo(d)), vm = d.vm, alt = r.O ? conto(d, prezzo(d), !LAV) : null, o = d.omi;
   return `<p class="nota">Conto con aggiudicazione a <b>${eur(r.P)}</b>${OFFERTA == null ? ", il prezzo più probabile" : ", la tua offerta"}, scenario «${LAV ? "con lavori" : "com'è"}».</p>
   <table class="kv">${tr("Aggiudicazione", eur(r.P), d.conc ? "concorrenza " + esc(d.conc) : "")}${tr("Imposte d'acquisto", eur(r.imp), vm.re ? `9% sul valore catastale (rendita ${eur(vm.re)}) + 100 €` : "9% sul prezzo + 100 €, rendita non trovata")}
   ${tr("Spese di procedura", eur(vm.sp))}${tr("Arretrati di condominio", eur(vm.ar), d.imm.arretrati_condominio ? "dalla perizia" : "stima, fino a 2 anni")}${vm.sa ? tr("Sanatoria", eur(vm.sa)) : ""}
   ${LAV ? tr("Lavori e 20% di imprevisti", eur(r.lv)) : ""}${tr(`Tenerla ${Math.round(r.mesi)} mesi`, eur(r.det), `IMU ${eur(vm.im)} l'anno, condominio ${eur(vm.cm)} e utenze ${eur(vm.ut)} al mese`)}${tr("Spendi in tutto", eur(r.cf), "", "tot")}
-  ${tr(LAV ? "La rivendi rinnovata" : "La rivendi com'è", eur(r.valore), d.mq ? `${num(r.eur_mq)} €/mq per ${Math.round(d.mq)} mq` : "stima del perito, superficie non trovata")}${tr("Costi di vendita", eur(-r.cvend), Math.round(PAR.cv * 100) + "% del valore")}${tr("Tasse sulla plusvalenza", eur(-r.tasse), Math.round(PAR.tp * 100) + "%, se rivendi entro 5 anni")}
+  ${tr(LAV ? "La rivendi rinnovata" : "La rivendi com'è", eur(r.valore), vm.mq ? `${num(r.eur_mq)} €/mq per ${Math.round(vm.mq)} mq` : d.mq ? "stima del perito" : "stima del perito, superficie non trovata")}${tr("Costi di vendita", eur(-r.cvend), Math.round(PAR.cv * 100) + "% del valore")}${tr("Tasse sulla plusvalenza", eur(-r.tasse), Math.round(PAR.tp * 100) + "%, se rivendi entro 5 anni")}
   ${tr("Guadagno netto", eur(r.marg), `resa ${pct(r.roi)} sul capitale, ${pct(r.roia)} l'anno`, "tot " + (r.marg >= 0 ? "g" : "r"))}</table>
   ${alt ? `<p class="nota">${LAV ? "Rivendendola com'è" : `Con i lavori (${keur(r.lavori)})`} il guadagno netto sarebbe ${eur(alt.marg)}, punteggio ${Math.round(alt.p)}. <button class="lk" data-a="lav">Passa a «${LAV ? "com'è" : "con lavori"}»</button></p>` : ""}
   ${r.canone ? sez("Se la affitti", `<table class="kv">${tr("Canone probabile", eur(r.canone / 12) + " al mese")}${tr("Rendimento netto", pct(r.rend), "dopo tasse, IMU, manutenzione e un mese sfitto")}${tr("Offerta massima", r.pma ? eur(r.pma) : "nessuna", `per rendere almeno il ${Math.round(PAR.tr * 100)}%`)}</table>`) : ""}
-  ${d.mq ? sez("Prezzo al metro", `${prezzoForm(d)}<table class="kv">${o && o.min ? tr("OMI, stato normale", `${num(o.min)}–${num(o.max)} €/mq`, `${esc(o.tip || "")}, ${o.zona ? "zona " + esc(o.zona) : "media del comune"}, ${esc(o.sem || "")}`) : ""}${o && o.omin ? tr("OMI, stato ottimo", `${num(o.omin)}–${num(o.omax)} €/mq`) : ""}${d.eperito ? tr("Perito", num(d.eperito) + " €/mq") : ""}${tr("Valore usato", num(r.va / d.mq) + " €/mq com'è")}${tr("Costo tuo", num(r.cf / d.mq) + " €/mq")}</table>${d.fb && !pmDi(d) ? `<p class="nota">${esc(d.fb)}</p>` : ""}`) : ""}`;
+  ${valore(d, r)}`;
 }
 const camp = (k, x, f) => `<div class="cp"><dt>${k}</dt><dd>${x}</dd>${f ? `<small>${esc(f)}</small>` : ""}</div>`;
 function tImmobile(d) {
   const I = d.imm, si = [["ascensore", "Ascensore"], ["balcone", "Balcone o terrazzo"], ["box", "Box"], ["posto_auto", "Posto auto"], ["cantina", "Cantina o solaio"], ["esterno", "Giardino o cortile"]].filter(x => I[x[0]]);
   const doc = [["occupazione_perizia", "Occupazione"], ["conf_urbanistica", "Conformità urbanistica"], ["conf_catastale", "Conformità catastale"], ["costo_regolarizzazione", "Costo per regolarizzare", eur], ["arretrati_condominio", "Arretrati di condominio", eur], ["categoria", "Categoria catastale"], ["rendita", "Rendita catastale", eur]].filter(x => I[x[0]]);
   const segn = (n, f, e) => `<div class="prob"><b>${esc(n)}</b> <small>${esc(f)}</small><q>${esc(e)}</q></div>`;
-  return `${d.foto.length ? `<div class="gal">${d.foto.map((u, i) => `<button data-a="foto" data-v="${i}" aria-label="Foto ${i + 1}"><img loading="lazy" decoding="async" src="${img(u, 480)}" alt="" onerror="this.parentNode.remove()"></button>`).join("")}</div>` : `<p class="nota">Nessuna foto sul PVP. Chiedile al custode dalla scheda «Asta».</p>`}
+  return `${d.foto.length ? `<div class="gal">${d.foto.map((u, i) => `<button data-a="foto" data-v="${i}" aria-label="Foto ${i + 1}"><img loading="lazy" decoding="async" src="${img(u, 480)}" alt="" onerror="this.parentNode.remove()"></button>`).join("")}</div>${d.fe ? `<p class="nota">Sul PVP non ci sono immagini: queste vengono dal PDF «${esc(d.fe.da)}».${d.fe.piu ? " La perizia riguarda più lotti: controlla che siano di questo." : ""}</p>` : ""}` : `<p class="nota">${d.fe && d.fe.n ? window.DATI ? "Le foto sono nell'app online." : "Carico le foto…" : `Nessuna foto sul PVP${d.fe ? " né nei PDF allegati" : ""}. Chiedile al custode dalla scheda «Asta».`}</p>`}
   ${sez("Stato", statoForm(d) + `<p class="nota">Lavori stimati ${eur(conto(d).lavori)} con il 20% di imprevisti${sfDi(d) ? ", con lo stato scelto da te" : d.lavw ? ` (${esc(d.lavw)})` : ""}.${LAV ? "" : " Entrano nel conto solo se scegli «Con lavori»."}</p>`)}
   ${sez("Caratteristiche", `<dl class="grid">${d.mq ? camp("Superficie", d.mq + " mq", (d.mqf || "") + (I.mq_alt ? ". Altre letture: " + I.mq_alt.join(", ") : "")) : ""}${I.piano || d.piano_pvp ? camp("Piano", esc(I.piano ? I.piano.v : d.piano_pvp), I.piano ? I.piano.f : "PVP") : ""}${[["locali", "Locali"], ["bagni", "Bagni"], ["riscaldamento", "Riscaldamento"], ["classe_energetica", "Classe energetica"], ["anno", "Anno"]].filter(x => I[x[0]]).map(x => camp(x[1], esc(I[x[0]].v), I[x[0]].f)).join("")}${si.map(x => camp(x[1], I[x[0]].v ? "sì" : "no", I[x[0]].f)).join("")}</dl>`)}
-  ${sez("Perizia e documenti", (d.perizia ? `<dl class="grid">${doc.map(x => camp(x[1], esc((x[2] || String)(I[x[0]].v)), I[x[0]].f)).join("")}</dl>` : '<p class="nota">Perizia non ancora letta: ci pensa la prossima run.</p>') + d.probl.map(p => segn(p.n, p.f, p.e)).join("") + (I.abuso ? segn("Possibile abuso non sanabile", I.abuso.f, I.abuso.e) : "") + (d.flag ? `<div class="prob"><b>Da verificare in perizia</b><q>${esc(d.flag)}</q></div>` : "") + (d.leggi.length ? `<p class="nota">Da leggere a mano: ${d.leggi.map(esc).join(", ")}.</p>` : ""))}
+  ${sez("Perizia e documenti", (d.perizia ? `<dl class="grid">${doc.map(x => camp(x[1], esc((x[2] || String)(I[x[0]].v)), I[x[0]].f)).join("")}</dl>` : `<p class="nota">${d.ill ? "La perizia è una scansione senza testo: il PC non la può leggere, aprila tu dal PVP." : "Perizia non ancora letta: ci pensa la prossima run."}</p>`) + d.probl.map(p => segn(p.n, p.f, p.e)).join("") + (I.abuso ? segn("Possibile abuso non sanabile", I.abuso.f, I.abuso.e) : "") + (d.flag ? `<div class="prob"><b>Da verificare in perizia</b><q>${esc(d.flag)}</q></div>` : "") + (d.leggi.length ? `<p class="nota">Da leggere a mano: ${d.leggi.map(esc).join(", ")}.</p>` : ""))}
   ${d.loc ? sez("Località", `<p>${d.loc.tipi.length ? d.loc.tipi.join(", ") : "Né mare, né lago, né montagna"}. Quota ${d.loc.alt ?? "n.d."} m, costa a ${km(d.loc.mare_km)}, ${esc(d.loc.lago || "lago")} a ${km(d.loc.lago_km)}.</p>`) : ""}
   ${d.liq ? sez("Quanto ci metti a rivenderla", `<p><b>${d.liq.mesi_min}–${d.liq.mesi_max} mesi</b>, mercato ${esc(d.liq.classe)}. ${(d.liq.motivi || []).map(esc).join(", ")}.</p>`) : ""}
   ${sez("Descrizione del PVP", `<p class="desc">${esc(d.desc)}</p>`)}`;
@@ -357,8 +376,8 @@ function tAsta(d) {
   const maps = d.mapq ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(d.mapq) : d.lat != null ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}` : null;
   return `<table class="kv">${tr("Termine per le offerte", esc(dt(d.term)), quando(d))}${tr("Data dell'asta", esc(dt(d.asta)))}${tr("Prezzo base", eur(d.pb))}${tr("Offerta minima", eur(d.om))}${tr("Cauzione", "di solito " + eur(d.om * .1), "10% del prezzo offerto: controlla l'avviso")}${d.ril ? tr("Rilancio minimo", eur(d.ril)) : ""}${d.mod ? tr("Modalità", esc(String(d.mod).toLowerCase())) : ""}${tr("Procedura", `${esc(nome(d.trib))}, RGE ${esc(d.rge || "")}, ${/lotto/i.test(d.lotto || "") ? esc(d.lotto.toLowerCase()) : "lotto " + esc(d.lotto || "")}`)}</table>
   <div class="lks"><button class="btn" data-a="ics">Metti in calendario</button>${link(d.url, "Annuncio PVP")}${maps ? link(maps, "Google Maps") : ""}${d.lat != null ? link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lon}`, "Street View") + '<button class="btn" data-a="mappa">Sulla mappa</button>' : ""}</div>
-  ${sez("Quanti altri offerenti", `<p>Al prezzo minimo sei l'unico ${Math.round(V(d).solo * 100)} volte su 100: concorrenza ${esc(d.conc || "n.d.")}. ${d.concm.map(esc).join("; ")}${d.concm.length ? "." : ""}</p>`)}
-  ${d.pb ? sez("Storia del prezzo", `<table class="storia">${st.map((x, i) => `<tr><th>${i + 1}ª asta<small>${esc(dt(x.t))}</small></th><td><span class="lin"><i style="width:${(100 * x.p / max).toFixed(0)}%"></i></span></td><td>${eur(x.p)}</td></tr>`).join("")}</table><p class="nota">Se va deserta, la prossima parte di solito dal 25% in meno: base ${eur(d.pb * .75)}, offerta minima ${eur(d.pb * .5625)}.</p>`) : ""}
+  ${sez("Quanti altri offerenti", `<p>Al prezzo minimo sei l'unico ${Math.round(V(d).solo * 100)} volte su 100: concorrenza ${esc(d.conc || "n.d.")}${d.concm.length ? " (" : ""}${d.concm.map(esc).join("; ")}${d.concm.length ? ")." : "."}</p>`)}
+  ${d.pb ? sez("Storia del prezzo", `<table class="storia">${st.map((x, i) => `<tr><th>${i + 1 + (d.nasc || 0)}ª asta<small>${esc(dt(x.t))}</small></th><td><span class="lin"><i style="width:${(100 * x.p / max).toFixed(0)}%"></i></span></td><td>${eur(x.p)}</td></tr>`).join("")}</table>${d.nasc ? `<p class="nota">La base è molto sotto la stima del perito: a un quarto in meno per volta, prima ci sono state altre ${d.nasc} aste deserte circa che il PVP non mostra.</p>` : ""}<p class="nota">Se va deserta, la prossima parte di solito dal 25% in meno: base ${eur(d.pb * .75)}, offerta minima ${eur(d.pb * .5625)}.</p>`) : ""}
   ${sez("Contatti", d.cont.length ? d.cont.map(c => `<div class="cont"><b>${esc(nome(c.nome))}</b><small>${esc(c.ruolo)}${c.visite ? ", gestisce le visite" : ""}</small><span class="lks">${c.email ? `<a class="btn" href="${mailto(c, d)}">Chiedi foto e info</a>` : ""}${c.tel ? `<a class="btn" href="tel:${esc(c.tel)}">${esc(c.tel)}</a>` : ""}</span></div>`).join("") : '<p class="nota">Non sono sul PVP: li trovi nell\'avviso di vendita.</p>')}`;
 }
 function tAppunti(d) {
@@ -374,7 +393,7 @@ function scheda(su) {
   el.innerHTML = `<div class="sh"><button class="btn ic" data-a="chiudi" aria-label="Chiudi la scheda">←</button><span>${i >= 0 ? `${i + 1} di ${num(LIST.length)}` : ""}</span>
     <button class="btn ic" data-a="prec" aria-label="Lotto precedente"${i <= 0 ? " disabled" : ""}>↑</button><button class="btn ic" data-a="succ" aria-label="Lotto successivo"${i < 0 || i >= LIST.length - 1 ? " disabled" : ""}>↓</button></div>
   <div class="scroll" id="sc"><div class="testa">${d.f0 ? `<button class="hero" data-a="foto" data-v="0" aria-label="Apri le foto"><img src="${img(d.f0, 900)}" alt="" onerror="this.parentNode.remove()">${d.nf > 1 ? `<span>${d.nf} foto</span>` : ""}</button>` : ""}
-    <div class="tt"><div><h2>${esc(d.com)} <small>${esc(d.prov)}</small></h2><p>${esc(d.ind || "Indirizzo non indicato")}${d.mq ? `, ${Math.round(d.mq)} mq` : ""}<br>${(d.nprec || 0) + 1}ª asta, <span class="${urg(d)}">${quando(d)}</span>${d.occ !== "n.d." ? ", " + esc(d.occ) : ""}</p></div><div class="voto ${f[2]}"><b>${Math.round(v.p)}</b><small>${f[1]}</small></div></div>
+    <div class="tt"><div><h2>${esc(d.com)} <small>${esc(d.prov)}</small></h2><p>${esc(d.ind || "Indirizzo non indicato")}${d.mq ? `, ${Math.round(d.mq)} mq` : ""}<br>${nAsta(d)}, <span class="${urg(d)}">${quando(d)}</span>${d.occ !== "n.d." ? ", " + esc(d.occ) : ""}</p></div><div class="voto ${f[2]}"><b>${Math.round(v.p)}</b><small>${f[1]}</small></div></div>
     <p class="giud">${giudizio(d, v)}</p>${potenziale(d, v) ? `<p class="pot">${fermo(d) ? `Il punteggio è fermo a ${d.vm.cap} perché ${esc(fermo(d))}. Se controlli ed è a posto arriva a` : "Se gli annunci confermano i prezzi OMI arriva a"} <b>${Math.round(v.pot)}</b>.</p>` : ""}</div>
     <div class="tabs" role="tablist">${TABS.map(t => `<button role="tab" data-a="tab" data-v="${t[0]}" aria-selected="${t[0] === TAB}">${t[1]}</button>`).join("")}</div>
     <div class="tab" id="tab">${d._det ? TABS.find(t => t[0] === TAB)[2](d) : '<p class="nota">Carico la scheda…</p>'}</div></div>
@@ -422,7 +441,7 @@ const AZ = {
   pmdel: d => { save(d.k, {pm: 0}); aggiorna(d.k); scheda(); toast("Tornato alla stima automatica"); },
   vai: (d, v) => { OFFERTA = +v; $("#cur").value = v; esito(d, +v); },
   foto: (d, v) => foto(d, +v), ics: d => scaricaIcs([d], `asta_${d.com}_${d.id}.ics`), lav: () => scenario(!LAV),
-  mappa: d => { chiudi(); setTimeout(() => { pannello("map"); mappaPronta(); map.setView([d.lat, d.lon], 14, {animate: false}); markers[d.k]?.openTooltip(); }, 60); }
+  vic: (d, k) => apri(k), mappa: d => { chiudi(); setTimeout(() => { pannello("map"); mappaPronta(); map.setView([d.lat, d.lon], 14, {animate: false}); markers[d.k]?.openTooltip(); }, 60); }
 };
 $("#scheda").addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (b && BYK[SEL]) AZ[b.dataset.a](BYK[SEL], b.dataset.v); });
 $("#scheda").addEventListener("submit", ev => { ev.preventDefault(); const v = Math.round(+ev.target.querySelector("input").value), d = BYK[SEL];
@@ -579,7 +598,7 @@ async function avvia() {
   creaMappa(); tema(LS.get("as-tema2", "ardesia"));
   let j = window.DATI;
   if (!j) try { j = await (await fetch("dati.json", {cache: "no-store"})).json(); } catch (e) { $("#agg").textContent = ""; $("#list").innerHTML = '<div class="vuoto"><p>Non riesco a caricare i dati. Apri l\'app una volta con internet: poi funziona anche senza.</p></div>'; return; }
-  if ((j.mod || 1) < 4) { $("#list").innerHTML = '<div class="vuoto"><p>I dati sono della versione precedente: si aggiornano con la prossima run del PC.</p></div>'; return; }
+  if ((j.mod || 1) < 5) { $("#list").innerHTML = '<div class="vuoto"><p>I dati sono della versione precedente: si aggiornano con la prossima run del PC.</p></div>'; return; }
   D = j.lotti; AGG = j.agg; NB = j.nb || 40; PAR = j.par;
   for (const d of D) { BYK[d.k] = d; d.com = d.com || "Comune da verificare"; d.prov = d.prov || ""; d.occ = d.occ || "n.d."; }
   CMP = CMP.filter(k => BYK[k]);
@@ -598,8 +617,8 @@ async function avvia() {
   // riparti dal lotto aperto (Android puo' aver chiuso la pagina) o da quello nel link
   const id = +location.hash.slice(1), h = id && D.find(d => d.id === id), k = h ? h.k : sessionStorage.getItem("as-sel");
   if (k && BYK[k]) { history.replaceState(null, "", location.pathname + location.search); apri(k); }
-  if (!window.DATI && LS.get("as-det-agg", "") !== AGG + "|4") setTimeout(async () => {   // scarica le schede in sottofondo: cosi' ci sono anche offline
-    for (let b = 0; b < NB && navigator.onLine; b++) { try { await fetch(`det/${b}.json`); } catch (e) { return; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG + "|4"); } }, 6000);
+  if (!window.DATI && LS.get("as-det-agg", "") !== AGG + "|5") setTimeout(async () => {   // scarica le schede in sottofondo: cosi' ci sono anche offline
+    for (let b = 0; b < NB && navigator.onLine; b++) { try { await fetch(`det/${b}.json`); } catch (e) { return; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG + "|5"); } }, 6000);
 }
 addEventListener("resize", () => { clearTimeout(qtm); qtm = setTimeout(mappaPronta, 150); });
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {   // versione nuova dell'app: ricarica una volta da sola
