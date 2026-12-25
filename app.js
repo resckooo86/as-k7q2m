@@ -20,7 +20,7 @@ const LS = {
 };
 // ---------- stato ----------
 let S = LS.get("as-stato", {});   // scelte per lotto: {lotto_key: {fav, st, note, visto, sf, pm, vf, ck, ts}}
-let D = [], BYK = {}, AGG = "", NB = 40, PAR = null, NEW = new Set(), LIST = [], SHOWN = 0;
+let D = [], COL = {}, BYK = {}, AGG = "", NB = 40, PAR = null, NEW = new Set(), LIST = [], SHOWN = 0;
 let LAV = LS.get("as-lav", false), CMP = LS.get("as-cmp", []), Q = new Set(LS.get("as-quick", []));
 let F = LS.get("as-filtri", {}), STATO = LS.get("as-vista", "davedere"), SEZ = "lotti";
 let SEL = null, OFFERTA = null, TAB = "sintesi", AREA = false;
@@ -55,11 +55,13 @@ function eff(d) {   // le scelte fatte qui vincono; altrimenti quelle scritte ne
 const pmDi = d => { const s = S[d.k] || {}; return s.pm !== undefined ? s.pm || null : (d.vm && d.vm.pm) || null; };
 const sfDi = d => (S[d.k] || {}).sf ?? d.sfu ?? "";
 const vfDi = d => !!((S[d.k] || {}).vf ?? d.vf);   // "ho verificato": toglie il tetto al punteggio
-const opz = (d, lav = LAV) => { const sf = sfDi(d); return {lav, verificato: vfDi(d), voto: sf && PAR.liv[sf] != null ? PAR.liv[sf] : null, pm: pmDi(d)}; };
+const cpDi = d => (S[d.k] || {}).cp || [];                  // vendite e annunci che hai incollato
+const mieiPrezzi = d => !pmDi(d) && d.vm && d.vm.mq ? Prezzi.sintesi(cpDi(d), d.vm.mq, d.vm, PAR) : null;   // il prezzo scritto a mano vince
+const opz = (d, lav = LAV) => { const sf = sfDi(d), c = mieiPrezzi(d); return {lav, verificato: vfDi(d), voto: sf && PAR.liv[sf] != null ? PAR.liv[sf] : null, pm: c ? c.pm : pmDi(d), vp: c ? c.vp : null}; };
 const conto = (d, P, lav = LAV) => Valuta.calcola(!pmDi(d) && d.vm.pm ? {...d.vm, pm: null} : d.vm, PAR, {...opz(d, lav), P});
 // numeri del lotto con le tue scelte. Se non hai cambiato nulla bastano quelli gia' calcolati dalla run
 function V(d) {
-  const mio = LAV || sfDi(d) !== (d.sfu ?? "") || pmDi(d) !== ((d.vm && d.vm.pm) || null) || vfDi(d) !== !!d.vf, sig = mio ? `${LAV}|${sfDi(d)}|${pmDi(d)}|${vfDi(d)}` : "run";
+  const mio = LAV || sfDi(d) !== (d.sfu ?? "") || pmDi(d) !== ((d.vm && d.vm.pm) || null) || vfDi(d) !== !!d.vf || cpDi(d).length > 0, sig = mio ? `${LAV}|${sfDi(d)}|${pmDi(d)}|${vfDi(d)}|${JSON.stringify(cpDi(d))}` : "run";
   if (d._vk === sig) return d._v;
   let v;
   if (!mio || !d.vm) v = {p: d.p, pot: d.pot ?? d.p, P: d.agg, cf: d.cf, valore: d.va, lo: d.lo, hi: d.hi, marg: d.marg, roi: d.roi, rend: d.rend, p20: d.p20, perdi: d.perdi,
@@ -98,7 +100,7 @@ const urg = d => { const g = giorni(d); return g == null || g < 0 ? "" : g <= 7 
 
 // ---------- filtri ----------
 const QUICK = [["sl", "In shortlist", d => d.sl], ["nov", "Senza vincoli", d => !d.vinc], ["lib", "Libere", d => d.occ === "libero"], ["foto", "Con foto", d => d.nf > 0],
-  ["rib", "Già ribassate", d => (d.nprec || 0) + (d.nasc || 0) >= 1], ["urg", "Scade entro 14 giorni", d => { const g = giorni(d); return g != null && g <= 14; }], ["pv", "Prezzo verificato da me", d => !!pmDi(d)]];
+  ["rib", "Già ribassate", d => (d.nprec || 0) + (d.nasc || 0) >= 1], ["urg", "Scade entro 14 giorni", d => { const g = giorni(d); return g != null && g <= 14; }], ["pv", "Prezzo verificato da me", d => !!pmDi(d) || cpDi(d).length > 0]];
 const OPZ = {
   conc: ["Concorrenza", [["bassa", "Bassa"], ["media", "Media"], ["alta", "Alta"]], (d, x) => d.conc === x],
   roundf: ["Numero d'asta", [["1", "1ª"], ["2", "2ª"], ["3", "3ª"], ["4", "4ª o oltre"]], (d, x) => { const n = (d.nprec || 0) + (d.nasc || 0); return x === "r" ? n >= 1 : x === "4" ? n >= 3 : n + 1 === +x; }],
@@ -150,7 +152,7 @@ function riga(d) {
   if (e.st && e.st !== "scartato") tg.push(`<b class="t n">${esc(e.st)}</b>`);
   if (potenziale(d, v)) tg.push(`<b class="t p">da verificare, può arrivare a ${Math.round(v.pot)}</b>`);
   if (d.occ.startsWith("occ")) tg.push('<b class="t">occupato</b>');
-  if (pmDi(d)) tg.push('<b class="t g">prezzo verificato</b>');
+  if (pmDi(d) || cpDi(d).length) tg.push(`<b class="t g">${pmDi(d) ? "prezzo verificato" : cpDi(d).some(x => x.t === "v") ? "vendite vere" : "annunci visti"}</b>`);
   return `<article class="riga${d.k === SEL ? " sel" : ""}${e.visto ? " visto" : ""}" data-k="${esc(d.k)}" tabindex="0">
   <span class="cop">${esc(iniziali(d.com))}${d.f0 ? `<img loading="lazy" decoding="async" src="${img(d.f0, 240)}" alt="" onerror="this.remove()">` : d.fc && !window.DATI ? `<img data-c="${d.id}" alt="">` : ""}</span>
   <span class="corpo"><span class="tit">${esc(d.com)} <small>${esc(d.prov)}</small></span>
@@ -257,7 +259,7 @@ const tr = (k, v, f, c) => `<tr${c ? ` class="${c}"` : ""}><th>${k}${f ? `<small
 // Grafico della decisione: spesa totale contro forbice del valore, con il punto di pareggio
 function grafico(d, r) {
   const t = Math.max(r.hi, r.cf, r.pari) * 1.06, w = x => (100 * Math.max(0, x) / t).toFixed(2) + "%", pp = Math.min(r.hi, Math.max(r.lo, r.pari));
-  const est = !pmDi(d) && r.O && r.E ? [["OMI", r.O], ["perito", r.E]].filter(x => x[1] < t) : [];
+  const est = !pmDi(d) && !cpDi(d).length && r.O && r.E ? [["OMI", r.O], ["perito", r.E]].filter(x => x[1] < t) : [];
   return `<div class="graf" role="img" aria-label="Spendi ${eur(r.cf)} in tutto. Il valore sta tra ${eur(r.lo)} e ${eur(r.hi)}, più probabile ${eur(r.valore)}. Vai in pari se rivendi a ${eur(r.pari)}.">
   <div class="rg"><span class="et">Spendi</span><div class="bn"><i class="as" style="width:${w(r.P)}" title="Asta ${eur(r.P)}"></i><i class="al" style="left:${w(r.P)};width:${w(r.cf - r.P)}" title="Imposte, spese e tenuta ${eur(r.cf - r.P)}"></i><b style="left:${w(r.cf)}">${keur(r.cf)}</b></div></div>
   <div class="rg v"><span class="et">Vale</span><div class="bn">${r.pari > r.lo ? `<i class="ko" style="left:${w(r.lo)};width:${w(pp - r.lo)}" title="Qui ci perdi"></i>` : ""}${r.pari < r.hi ? `<i class="ok" style="left:${w(pp)};width:${w(r.hi - pp)}" title="Qui ci guadagni"></i>` : ""}<i class="me" style="left:${w(r.valore)}"></i>
@@ -293,9 +295,9 @@ function verifiche(d) {
   if (d.vinc) add(`Leggi in perizia: ${esc(d.vinc)}`, `${d.vincd && d.vincd.e ? `<q>${esc(d.vincd.e)}</q> <small>${esc(d.vincd.f)}</small><br>` : ""}${bloccato(d) ? "Controlla se è stato trascritto prima del pignoramento e quanto dura. Se non è opponibile, il lotto torna in gioco." : "Il contratto resta valido dopo l'asta: per rivendere libero aspetti la scadenza (nel conto ci sono 36 mesi in più)."}`, v.p, v.p, 200);
   if (!d.mq) add("Trova la superficie nella perizia", "Senza metri quadri il valore è solo quello del perito. Cerca la superficie commerciale e confronta il prezzo al metro con gli annunci." + (d.flag ? "" : ` ${d.vm.ct ? `<button class="btn" data-a="vf">${vfDi(d) ? "Rimetti il limite" : "Ho verificato, il valore torna"}</button>` : ""}`), v.p, d.flag ? v.p : Valuta.calcola(d.vm, PAR, {...o, verificato: true}).p, 40);
   else {
-    if (!pmDi(d)) {
+    if (!pmDi(d) && !cpDi(d).length) {
       const solo = d.vm.E ? p({B: null, PL: null, mq: null}) : v.p, omi = d.vm.B ? p({}, {soloOmi: true}) : v.p;
-      add("Controlla i prezzi sugli annunci", prezzoForm(d), solo, omi, v.gap > 1.8 || v.gap < .55 ? 10 : 2);
+      add("Controlla a quanto si vende davvero", `<p>Nella scheda «Rivendita» incolli le vendite vere dell'Agenzia delle Entrate o una pagina di annunci e il valore si ricalcola. <button class="btn pr" data-a="tab" data-v="vendita">Apri Rivendita</button></p>`, solo, omi, v.gap > 1.8 || v.gap < .55 ? 10 : 2);
     }
     if (d.vm.dq) add("Conferma la superficie", esc(d.vm.dq[0].toUpperCase() + d.vm.dq.slice(1)) + `. Nel conto: ${Math.round(d.mq)} mq.`, p({mq: d.vm.mq * .8}), p({mq: d.vm.mq * 1.15}));
     if (!sfDi(d)) add(d.nf ? "Guarda le foto e scegli lo stato" : "Scopri in che stato è", statoForm(d), p({}, {voto: PAR.liv["da ristrutturare"]}), p({}, {voto: PAR.liv.buono}), d.nf && !I.stato ? 3 : 0);
@@ -305,6 +307,7 @@ function verifiche(d) {
   if (d.per && d.per.q) add("Controlla se si vende la casa intera", `La tabella della perizia (p.${d.per.pag}) conta solo il ${Math.round(d.per.q * 100)}%. Nell'avviso deve esserci scritto «piena proprietà 1/1».${vf}`, v.p, lib, 70);
   else if (d.ill) add("Apri la perizia: il PC non la legge", `È una scansione senza testo, quindi difetti, superficie e abusi non sono stati controllati. ${link(d.url, "Apri sul PVP")}${vf}`, v.p, lib, 60);
   else if (d.vm.ct && !d.flag && d.mq) add("Controlla che cosa stai comprando", `${esc(d.vm.ct[0].toUpperCase() + d.vm.ct.slice(1))}.${d.vm.ct.includes("magazzini") ? " Si rivendono più lentamente e con altri prezzi." : ""}${vf}`, v.p, lib, 50);
+  if (d.usu && !(d.per && d.per.q)) add("Controlla che si venda tutta la proprietà", `La casa è divisa tra proprietari e un usufruttuario (${esc(d.usu.f)}). Nell'avviso deve esserci scritto «piena proprietà 1/1».<q>${esc(d.usu.e)}</q>`, v.p, v.p, 45);
   if (d.per && d.per.anno && d.per.anno <= new Date().getFullYear() - 4) add(`La perizia è del ${d.per.anno}`, "Prezzi e stato della casa possono essere cambiati. Chiedi al custode foto recenti.", v.p, v.p, 4);
   if (d.flag) add("Leggi il punto segnalato in perizia", `<p>${esc(d.flag)}</p>${I.abuso ? `<q>${esc(I.abuso.e)}</q>` : ""}${vf}`, v.p, lib, fermo(d) ? 60 : 15);
   else if (I.conf_urbanistica && I.conf_urbanistica.v === "difforme" && !I.costo_regolarizzazione) add("Fatti dire quanto costa la sanatoria", `Difformità urbanistica (${esc(I.conf_urbanistica.f)}). Nel conto: ${eur(d.vm.sa)}.`, p({sa: 12000}), p({sa: 1000}));
@@ -333,25 +336,86 @@ function perche(d) {   // da dove viene il punteggio
   return `<details class="piega"><summary>Da dove viene il punteggio</summary><table class="voci">${Object.keys(n).map(k => `<tr><th>${n[k]}</th><td><span class="lin"><i style="width:${(100 * r.voci[k] / PAR.w[k]).toFixed(0)}%"></i></span></td><td>${Math.round(r.voci[k])} su ${PAR.w[k]}</td></tr>`).join("")}</table>${bloccato(d) || fermo(d) ? `<p>Punteggio massimo per questo lotto: ${d.vm.cap}${fermo(d) ? ", finché non verifichi" : ""}.</p>` : ""}</details>`;
 }
 const TC = {annuncio: "In vendita", asta: "Venduta all'asta", rogito: "Venduta"};
-function valore(d, r) {   // da dove viene il valore: perito, zona, prezzi citati, periti vicini
-  const o = d.omi, p = d.per, mq = d.vm.mq, vic = d.vic || [];
-  const tab = (h, R) => `<table class="tb"><thead><tr>${h.map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>${R.map(x => `<tr>${x.map(y => `<td>${y}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-  return `${p ? sez("La stima del perito", tab(["", "mq", "€/mq", "valore"], p.r.map(x => [x.n, x.mq ? num(x.mq) : "", x.e ? num(x.e) : "", eur(x.v)]).concat([["<b>Totale</b>", "", "", `<b>${eur(p.M)}</b>`]], p.rid ? [[`Meno ${(p.det || []).join(" e ")} per lo stato o la posizione`, "", "", eur(-p.rid)]] : [])) + `<p class="nota">Perizia ${p.anno ? `del ${p.anno}, ` : ""}pagina ${p.pag}. È il valore di mercato${p.asta ? `, prima dello sconto d'asta del ${num(p.asta)}%` : ", prima dello sconto d'asta"}.${p.sicura ? "" : " Il totale non è ripetuto altrove: dai un'occhiata alla pagina."}</p>`) : ""}
-  ${d.cfr ? sez("Prezzi citati nella perizia", tab(["", "€/mq", "prezzo"], d.cfr.map(x => [`${TC[x.t]}${x.d ? ` <small>${esc(x.d)}</small>` : ""}${x.i ? `<small>${esc(x.i)}</small>` : ""}${x.ctu ? `<small>${Math.round(100 * x.p / x.ctu)}% della stima</small>` : ""}`, x.mq ? num(x.mq) : "", eur(x.p)])), "case simili trovate dal perito") : ""}
-  ${mq ? sez("Prezzo al metro", `${prezzoForm(d)}<table class="kv">${tr("Valore usato", num(r.va / mq) + " €/mq com'è")}${tr("Costo tuo", num(r.cf / mq) + " €/mq")}${o && o.min ? tr("OMI, stato normale", `${num(o.min)}–${num(o.max)} €/mq`, `${esc(o.tip || "")}, ${o.zona ? "zona " + esc(o.zona) : "media del comune"}, ${esc(o.sem || "")}`) : ""}${o && o.omin ? tr("OMI, stato ottimo", `${num(o.omin)}–${num(o.omax)} €/mq`) : ""}</table>${d.fb && !pmDi(d) ? `<p class="nota">${esc(d.fb)}</p>` : ""}`) : ""}
-  ${vic.length ? sez("Altri periti qui vicino", tab(["", "mq", "€/mq"], vic.map(x => { const y = D.find(z => z.id === x.id); return [`${y ? `<button class="lk" data-a="vic" data-v="${esc(y.k)}">${esc(x.com)}</button>` : esc(x.com)}<small>${x.km < 1 ? "meno di 1 km" : `${num(Math.round(x.km))} km`}${x.stato ? ", " + esc(x.stato) : ""}${x.anno ? ", " + x.anno : ""}</small>`, num(x.mq), num(x.p)]; })), "quanto stimano case all'asta della zona") : ""}`;
+const tabella = (h, R) => `<table class="tb"><thead><tr>${h.map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>${R.map(x => `<tr>${x.map(y => `<td>${y}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+// Tutti i pareri sul valore di QUESTA casa, ciascuno da una fonte diversa. usa = entra nel conto
+function pareri(d, r) {
+  const mq = d.vm.mq, c = mieiPrezzi(d), pm = pmDi(d), o = opz(d), v = o.voto ?? d.vm.vo, out = [], sf = x => x <= 4 ? Valuta.interp(PAR.sf, x) : 1;
+  const casa = e => e * sf(v) / sf(PAR.vt) * mq + (d.vm.al || 0);     // da €/mq di una casa in stato tipico al valore di questa
+  const base = pm || c ? Valuta.calcola({...d.vm, pm: null}, PAR, {...o, pm: null, vp: null}) : r, cit = (d.cfr || []).filter(x => x.t !== "asta" && x.mq);
+  if (pm) out.push({t: "mio", n: "Il prezzo che hai scritto tu", s: `${num(pm)} €/mq chiesti`, v: r.O, usa: 1});
+  if (c && c.v) out.push({t: "vere", n: "Vendite vere che hai incollato", s: `${c.v.n} ${c.v.n === 1 ? "atto" : "atti"}, mediana ${num(c.v.grezzo)} €/mq`, v: casa(c.v.e), usa: 1});
+  if (c && c.a) out.push({t: "ann", n: "Annunci che hai incollato", s: `${c.a.n}, mediana ${num(c.a.grezzo)} €/mq chiesti`, v: casa(c.a.e), usa: 1});
+  if (d.vm.E) out.push({t: "per", n: "Il perito del tribunale", s: d.per ? `tabella della perizia, p.${d.per.pag}` : d.vm.fE === "primo" ? "ricavato dal primo prezzo d'asta" : "stima indicata sul PVP", v: d.vm.E, usa: !pm});
+  if (base.O) out.push({t: "omi", n: "Quotazioni OMI corrette", s: "sui prezzi veri della zona", v: base.O, usa: !pm && !c});
+  for (const [t, n, k] of [["rogito", "Vendite vere citate in perizia", 1], ["annuncio", "Annunci citati in perizia", 1 - (d.vm.tt ?? PAR.tt)]]) {
+    const L = cit.filter(x => x.t === t); if (!L.length || !mq) continue;
+    const e = L.map(x => x.mq * k * (t === "rogito" && x.d ? Prezzi.aOggi(+x.d.slice(-4)) : 1)).sort((a, b) => a - b)[L.length >> 1];
+    out.push({t: t === "rogito" ? "vere" : "ann", n, s: `${L.length}, già viste dal perito`, v: casa(e)});
+  }
+  if (d.mut && d.mut.v) out.push({t: "ban", n: "La banca", s: `mutuo di ${keur(d.mut.cap)} nel ${d.mut.a}`, v: d.mut.v});
+  return out.filter(x => x.v > 0);
+}
+// A, B o C: quante fonti diverse danno lo stesso valore, e quanto e' larga la forbice
+function affidabile(d, r, P) {
+  // il gruppo piu' numeroso di fonti diverse che stanno entro il 25% l'una dall'altra
+  const gruppo = Math.max(1, ...P.map(x => new Set(P.filter(y => Math.abs(Math.log(y.v / x.v)) < .25).map(y => y.t)).size)), vere = P.some(x => (x.t === "vere" || x.t === "mio") && x.usa);
+  const giu = 1 - r.valore / (1 - r.vinc) / r.fonti, scese = giu > .15;     // quanto hanno tolto le aste andate deserte
+  let g = r.sig <= .36 && gruppo >= 3 || vere && r.sig <= .34 ? "A" : gruppo >= 2 && r.sig <= .46 ? "B" : "C";
+  if (scese && g === "A") g = "B";
+  const w = gruppo >= 2 ? `${gruppo} fonti diverse danno un valore simile` : P.length > 1 ? "le fonti non sono d'accordo tra loro" : "c'è una sola fonte";
+  return [g, {A: "Stima solida", B: "Stima discreta", C: "Stima debole"}[g], w + (scese ? `${gruppo >= 2 ? ", ma" : " e"} le aste andate deserte dicono che c'è qualcosa che allontana i compratori: cercalo in perizia e sul posto` : ""), giu];
+}
+function fonti(d, r, P) {   // un punto per fonte sopra la forbice: si vede subito chi e' d'accordo e chi no
+  const t = Math.max(r.hi, ...P.map(x => x.v)) * 1.05, w = x => (100 * Math.min(x, t) / t).toFixed(1) + "%";
+  return `<div class="fonti" style="--lo:${w(r.lo)};--wi:${(100 * (r.hi - r.lo) / t).toFixed(1)}%;--me:${w(r.valore)}">${P.map(x => `<div class="fo${x.usa ? "" : " no"}"><span>${x.n}<small>${x.s}${x.usa ? "" : ", solo confronto"}</small></span><b>${keur(x.v)}</b><i><u style="left:${w(x.v)}"></u></i></div>`).join("")}</div>
+  <p class="nota">La fascia colorata è la forbice del valore (${keur(r.lo)} – ${keur(r.hi)}), la riga il valore usato. Ogni punto è una fonte.</p>`;
+}
+const AGE = "https://www.agenziaentrate.gov.it/portale/schede/fabbricatiterreni/omi/consultazione-valori-immobiliari-dichiarati-cittadini";
+function incolla(d) {
+  const L = cpDi(d), c = mieiPrezzi(d), sl = slug(d.com), mq = `&superficieMinima=${Math.round(d.vm.mq * .7)}&superficieMassima=${Math.round(d.vm.mq * 1.3)}`;
+  return sez("Aggiungi prezzi veri", `<p>${c ? `Stai usando ${c.v ? `${c.v.n} vendite vere` : ""}${c.v && c.a ? " e " : ""}${c.a ? `${c.a.n} annunci` : ""}: una casa come questa si vende a circa <b>${num(c.e)} €/mq</b>.` : pmDi(d) && L.length ? "Hai anche scritto un prezzo a mano: finché c'è, vale quello." : "Apri una di queste pagine, seleziona tutto, copia e incolla qui sotto. Bastano 5 case simili nella stessa zona."}</p>
+  <div class="lks">${link(AGE, "Vendite vere (Agenzia Entrate)")}${link(`https://www.immobiliare.it/vendita-case/${sl}/?criterio=rilevanza${mq}`, "Immobiliare.it")}${link(`https://www.idealista.it/vendita-case/${sl}/`, "Idealista")}${link(`https://www.immobiliare.it/mercato-immobiliare/${slug(d.reg)}/${sl}/`, "Prezzi del comune")}</div>
+  <form class="incolla" data-f="cp"><textarea name="t" rows="4" aria-label="Testo copiato" placeholder="Incolla qui il testo della pagina, oppure scrivi una riga per casa: prezzo e metri quadri&#10;125000 85"></textarea>
+  <p class="letti nota" aria-live="polite"></p><div class="lks"><button class="btn pr" name="v" value="v" disabled>Sono vendite vere</button><button class="btn pr" name="v" value="a" disabled>Sono annunci</button></div></form>
+  ${L.length ? `<details class="piega"><summary>Le ${L.length} case che hai aggiunto</summary>${tabella(["", "mq", "€/mq", ""], L.map((x, i) => [`${eur(x.p)}<small>${x.t === "v" ? "venduta" : "in vendita"}${x.a ? " nel " + x.a : ""}</small>`, num(x.mq), num(x.p / x.mq), `<button class="lk" data-a="cpx" data-v="${i}" aria-label="Togli questa casa">togli</button>`]))}<button class="btn" data-a="cpdel">Toglile tutte</button></details>` : ""}
+  <details class="piega"><summary>Come trovo le vendite vere?</summary><p>L'Agenzia delle Entrate mostra i prezzi scritti negli atti di vendita degli ultimi 5 anni. È gratis e si entra con SPID o carta d'identità elettronica. Cerca «Residenziale», disegna un cerchio di 300-500 metri intorno a ${esc(d.ind || d.com)}, apri gli atti e copia prezzo e superficie. Se i risultati sono meno di 5 allarga il cerchio. Il servizio non copre Trentino-Alto Adige e parte del Friuli-Venezia Giulia.</p></details>
+  <details class="piega"><summary>Scrivi solo il prezzo al metro</summary>${pmForm(d)}</details>`);
+}
+function tVendita(d) {
+  const r = conto(d, prezzo(d)), P = pareri(d, r), [g, gt, gw, giu] = affidabile(d, r, P), tt = d.vm.tt ?? PAR.tt, p = d.per, vic = d.vic || [], o = d.omi, mq = d.vm.mq, I = d.imm;
+  const cash = d.vm.st || (I.stato && I.stato.v === "pessimo"), diff = [I.conf_urbanistica, I.conf_catastale].some(x => x && x.v === "difforme"), arr = x => Math.round(x / 500) * 500;
+  return `<div class="vend"><div><small>Prezzo di vendita atteso</small><b>${eur(arr(r.valore))}</b>${r.eur_mq ? `<small>${num(r.eur_mq)} €/mq${LAV ? ", rinnovata" : " com'è"}</small>` : ""}</div>
+    <div><small>Da chiedere nell'annuncio</small><b>${eur(arr(r.valore / (1 - tt)))}</b><small>si tratta in media del ${Math.round(tt * 100)}%</small></div>
+    <div><small>Prezzo prudente</small><b>${eur(arr(r.valore * Math.exp(-.674 * r.sig)))}</b><small>3 volte su 4 vendi a di più</small></div></div>
+  <p class="grado ${g}"><b>${g}</b><span><b>${gt}.</b> ${gw[0].toUpperCase() + gw.slice(1)}.${g !== "A" && mq && cpDi(d).length < 5 ? " Con 5 vendite vere incollate qui sotto diventa più precisa." : ""}</span></p>
+  ${sez("Chi dice quanto vale", fonti(d, r, P) + `<p class="nota">Mettendo insieme le fonti si arriva a ${keur(r.fonti)}.${giu > .01 ? ` Togliamo il ${Math.round(100 * giu)}% perché ${(d.vm.ho || []).length > 1 ? "le aste precedenti sono andate deserte" : "l'asta precedente è andata deserta"}` : " Togliamo"}${giu > .01 ? " e" : ""} il ${Math.max(1, Math.round(100 * r.vinc))}% per prudenza: se vinci tu, gli altri che l'hanno vista la valutavano meno.</p>`)}
+  ${mq ? incolla(d) : ""}
+  ${sez("Chi te la ricompra", `<p>${d.liq ? `Tempo previsto <b>${d.liq.mesi_min}–${d.liq.mesi_max} mesi</b>, mercato ${esc(d.liq.classe)}. ` : ""}${cash ? "Così com'è la banca difficilmente concede il mutuo: la compra solo chi ha i contanti, cioè pochi." : "In Italia circa 7 acquisti su 10 si fanno con il mutuo, quindi conta che la casa sia finanziabile."}${diff ? " <b>Le difformità segnalate in perizia vanno sanate prima di rivendere</b>, altrimenti il notaio e la banca si fermano." : ""}</p>`)}
+  ${d.acq || d.mut ? sez("La storia di questa casa", `<table class="kv">${d.acq ? tr("Pagata dal proprietario", eur(d.acq.p), `nel ${d.acq.a}, dalla perizia`) : ""}${d.mut ? tr("Mutuo concesso dalla banca", eur(d.mut.cap), `nel ${d.mut.a}${d.mut.v ? `. Case con mutui di quegli anni oggi valgono in mediana ${String(d.mut.k).replace(".", ",")} volte il mutuo: qui ${keur(d.mut.v)}` : ". Forse copriva più immobili: non lo usiamo"}`) : ""}</table>`) : ""}
+  ${p ? sez("La stima del perito", tabella(["", "mq", "€/mq", "valore"], p.r.map(x => [x.n, x.mq ? num(x.mq) : "", x.e ? num(x.e) : "", eur(x.v)]).concat([["<b>Totale</b>", "", "", `<b>${eur(p.M)}</b>`]], p.rid ? [[`Meno ${(p.det || []).join(" e ")} per lo stato o la posizione`, "", "", eur(-p.rid)]] : [])) + `<p class="nota">Perizia ${p.anno ? `del ${p.anno}, ` : ""}pagina ${p.pag}. È il valore di mercato${p.asta ? `, prima dello sconto d'asta del ${num(p.asta)}%` : ", prima dello sconto d'asta"}.${p.sicura ? "" : " Il totale non è ripetuto altrove: dai un'occhiata alla pagina."}</p>`) : ""}
+  ${d.cfr ? sez("Prezzi citati nella perizia", tabella(["", "€/mq", "prezzo"], d.cfr.map(x => [`${TC[x.t]}${x.d ? ` <small>${esc(x.d)}</small>` : ""}${x.i ? `<small>${esc(x.i)}</small>` : ""}${x.ctu ? `<small>${Math.round(100 * x.p / x.ctu)}% della stima</small>` : ""}`, x.mq ? num(x.mq) : "", eur(x.p)])), "case simili trovate dal perito") : ""}
+  ${vic.length ? sez("Altri periti qui vicino", tabella(["", "mq", "€/mq"], vic.map(x => { const y = D.find(z => z.id === x.id); return [`${y ? `<button class="lk" data-a="vic" data-v="${esc(y.k)}">${esc(x.com)}</button>` : esc(x.com)}<small>${x.km < 1 ? "meno di 1 km" : `${num(Math.round(x.km))} km`}${x.stato ? ", " + esc(x.stato) : ""}${x.anno ? ", " + x.anno : ""}</small>`, num(x.mq), num(x.p)]; })), "quanto stimano case all'asta della zona") : ""}
+  ${mq && o && o.min ? sez("Quotazioni OMI", `<table class="kv">${tr("Stato normale", `${num(o.min)}–${num(o.max)} €/mq`, `${esc(o.tip || "")}, ${o.zona ? "zona " + esc(o.zona) : "media del comune"}, ${esc(o.sem || "")}`)}${o.omin ? tr("Stato ottimo", `${num(o.omin)}–${num(o.omax)} €/mq`) : ""}${tr("Quanto costa a te", num(r.cf / mq) + " €/mq", "tutto compreso")}</table>${d.fb ? `<p class="nota">${esc(d.fb)}</p>` : ""}`) : ""}`;
+}
+// Offrire adesso o aspettare la prossima asta, che parte da un quarto in meno? Guadagno atteso nei due casi, con le stesse formule.
+function attesa(d) {
+  const v = V(d), vm = d.vm, g = r => r.max >= r.om0 ? r.vinci * Math.max(0, conto2(r)) : 0;
+  const conto2 = r => Valuta.calcola(r.vm0, PAR, {...opz(d), P: Math.max(r.om0, r.prezzoA(r.vinci / 2))}).marg;
+  const calc = x => Object.assign(Valuta.calcola(x, PAR, opz(d)), {vm0: x, om0: x.om}), ora = calc(vm);
+  const dopo = calc({...vm, om: Math.round(vm.om * .75), ho: [...(vm.ho || []), vm.om].slice(-6)});
+  return {solo: ora.solo, ora: g(ora), dopo: ora.solo * g(dopo), om: dopo.om0, vinci: ora.vinci, v};
 }
 function tConto(d) {
   const r = conto(d, prezzo(d)), vm = d.vm, alt = r.O ? conto(d, prezzo(d), !LAV) : null, o = d.omi;
   return `<p class="nota">Conto con aggiudicazione a <b>${eur(r.P)}</b>${OFFERTA == null ? ", il prezzo più probabile" : ", la tua offerta"}, scenario «${LAV ? "con lavori" : "com'è"}».</p>
-  <table class="kv">${tr("Aggiudicazione", eur(r.P), d.conc ? "concorrenza " + esc(d.conc) : "")}${tr("Imposte d'acquisto", eur(r.imp), vm.re ? `9% sul valore catastale (rendita ${eur(vm.re)}) + 100 €` : "9% sul prezzo + 100 €, rendita non trovata")}
+  <table class="kv">${tr("Aggiudicazione", eur(r.P), d.conc ? "concorrenza " + esc(d.conc) : "")}${tr("Imposte d'acquisto", eur(r.imp), vm.re ? `9% sul valore catastale (rendita ${eur(vm.re)}) + 100\u00a0€` : "9% sul prezzo + 100\u00a0€, rendita non trovata")}
   ${tr("Spese di procedura", eur(vm.sp))}${tr("Arretrati di condominio", eur(vm.ar), d.imm.arretrati_condominio ? "dalla perizia" : "stima, fino a 2 anni")}${vm.sa ? tr("Sanatoria", eur(vm.sa)) : ""}
   ${LAV ? tr("Lavori e 20% di imprevisti", eur(r.lv)) : ""}${tr(`Tenerla ${Math.round(r.mesi)} mesi`, eur(r.det), `IMU ${eur(vm.im)} l'anno, condominio ${eur(vm.cm)} e utenze ${eur(vm.ut)} al mese`)}${tr("Spendi in tutto", eur(r.cf), "", "tot")}
   ${tr(LAV ? "La rivendi rinnovata" : "La rivendi com'è", eur(r.valore), vm.mq ? `${num(r.eur_mq)} €/mq per ${Math.round(vm.mq)} mq` : d.mq ? "stima del perito" : "stima del perito, superficie non trovata")}${tr("Costi di vendita", eur(-r.cvend), Math.round(PAR.cv * 100) + "% del valore")}${tr("Tasse sulla plusvalenza", eur(-r.tasse), Math.round(PAR.tp * 100) + "%, se rivendi entro 5 anni")}
   ${tr("Guadagno netto", eur(r.marg), `resa ${pct(r.roi)} sul capitale, ${pct(r.roia)} l'anno`, "tot " + (r.marg >= 0 ? "g" : "r"))}</table>
+  <p class="prova ${r.duro >= 0 ? "g" : "r"}"><b>Prova di resistenza.</b> Se vendi al ${Math.round(PAR.dv * 100)}% in meno e ${PAR.dm} mesi più tardi ${r.duro >= 0 ? `ti restano ${eur(r.duro)}` : `perdi ${eur(-r.duro)}`}.</p>
   ${alt ? `<p class="nota">${LAV ? "Rivendendola com'è" : `Con i lavori (${keur(r.lavori)})`} il guadagno netto sarebbe ${eur(alt.marg)}, punteggio ${Math.round(alt.p)}. <button class="lk" data-a="lav">Passa a «${LAV ? "com'è" : "con lavori"}»</button></p>` : ""}
-  ${r.canone ? sez("Se la affitti", `<table class="kv">${tr("Canone probabile", eur(r.canone / 12) + " al mese")}${tr("Rendimento netto", pct(r.rend), "dopo tasse, IMU, manutenzione e un mese sfitto")}${tr("Offerta massima", r.pma ? eur(r.pma) : "nessuna", `per rendere almeno il ${Math.round(PAR.tr * 100)}%`)}</table>`) : ""}
-  ${valore(d, r)}`;
+  ${r.canone ? sez("Se la affitti", `<table class="kv">${tr("Canone probabile", eur(r.canone / 12) + " al mese")}${tr("Rendimento netto", pct(r.rend), "dopo tasse, IMU, manutenzione e un mese sfitto")}${tr("Offerta massima", r.pma ? eur(r.pma) : "nessuna", `per rendere almeno il ${Math.round(PAR.tr * 100)}%`)}</table>`) : ""}`;
 }
 const camp = (k, x, f) => `<div class="cp"><dt>${k}</dt><dd>${x}</dd>${f ? `<small>${esc(f)}</small>` : ""}</div>`;
 function tImmobile(d) {
@@ -377,6 +441,7 @@ function tAsta(d) {
   return `<table class="kv">${tr("Termine per le offerte", esc(dt(d.term)), quando(d))}${tr("Data dell'asta", esc(dt(d.asta)))}${tr("Prezzo base", eur(d.pb))}${tr("Offerta minima", eur(d.om))}${tr("Cauzione", "di solito " + eur(d.om * .1), "10% del prezzo offerto: controlla l'avviso")}${d.ril ? tr("Rilancio minimo", eur(d.ril)) : ""}${d.mod ? tr("Modalità", esc(String(d.mod).toLowerCase())) : ""}${tr("Procedura", `${esc(nome(d.trib))}, RGE ${esc(d.rge || "")}, ${/lotto/i.test(d.lotto || "") ? esc(d.lotto.toLowerCase()) : "lotto " + esc(d.lotto || "")}`)}</table>
   <div class="lks"><button class="btn" data-a="ics">Metti in calendario</button>${link(d.url, "Annuncio PVP")}${maps ? link(maps, "Google Maps") : ""}${d.lat != null ? link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lon}`, "Street View") + '<button class="btn" data-a="mappa">Sulla mappa</button>' : ""}</div>
   ${sez("Quanti altri offerenti", `<p>Al prezzo minimo sei l'unico ${Math.round(V(d).solo * 100)} volte su 100: concorrenza ${esc(d.conc || "n.d.")}${d.concm.length ? " (" : ""}${d.concm.map(esc).join("; ")}${d.concm.length ? ")." : "."}</p>`)}
+  ${bloccato(d) ? "" : (() => { const a = attesa(d), asp = a.dopo > a.ora * 1.1 && a.dopo > 500, nes = a.ora < 500 && a.dopo < 500; return sez("Offrire ora o aspettare?", `<p>${nes ? "Per ora non conviene in nessuno dei due casi." : asp ? "<b>Meglio aspettare.</b>" : "<b>Meglio offrire ora.</b>"} ${Math.round(100 * a.solo)} volte su 100 nessun altro si presenta e la prossima asta parte da circa ${eur(a.om)}; le altre volte la casa è persa.</p><table class="kv">${tr("Guadagno atteso offrendo ora", eur(a.ora), "guadagno per probabilità di vincere")}${tr("Guadagno atteso aspettando", eur(a.dopo), "conta anche il rischio che la prenda un altro")}</table>`); })()}
   ${d.pb ? sez("Storia del prezzo", `<table class="storia">${st.map((x, i) => `<tr><th>${i + 1 + (d.nasc || 0)}ª asta<small>${esc(dt(x.t))}</small></th><td><span class="lin"><i style="width:${(100 * x.p / max).toFixed(0)}%"></i></span></td><td>${eur(x.p)}</td></tr>`).join("")}</table>${d.nasc ? `<p class="nota">La base è molto sotto la stima del perito: a un quarto in meno per volta, prima ci sono state altre ${d.nasc} aste deserte circa che il PVP non mostra.</p>` : ""}<p class="nota">Se va deserta, la prossima parte di solito dal 25% in meno: base ${eur(d.pb * .75)}, offerta minima ${eur(d.pb * .5625)}.</p>`) : ""}
   ${sez("Contatti", d.cont.length ? d.cont.map(c => `<div class="cont"><b>${esc(nome(c.nome))}</b><small>${esc(c.ruolo)}${c.visite ? ", gestisce le visite" : ""}</small><span class="lks">${c.email ? `<a class="btn" href="${mailto(c, d)}">Chiedi foto e info</a>` : ""}${c.tel ? `<a class="btn" href="tel:${esc(c.tel)}">${esc(c.tel)}</a>` : ""}</span></div>`).join("") : '<p class="nota">Non sono sul PVP: li trovi nell\'avviso di vendita.</p>')}`;
 }
@@ -386,7 +451,7 @@ function tAppunti(d) {
   ${sez("A che punto sei", `<div class="scelta" role="group">${[["", "Lo guardo"], ["sopralluogo", "Sopralluogo"], ["offerta", "Faccio un'offerta"]].map(x => `<button data-a="st" data-v="${x[0]}" aria-pressed="${e.st === x[0]}">${x[1]}</button>`).join("")}</div>`)}
   ${sez("Prima di offrire", `<div class="ck">${CK.map(([t, s], i) => `<label><input type="checkbox" data-ck="${i}"${e.ck.includes(i) ? " checked" : ""}><span>${t}<small>${s}</small></span></label>`).join("")}</div>`, `${e.ck.length} di ${CK.length}`)}`;
 }
-const TABS = [["sintesi", "Sintesi", tSintesi], ["conto", "Conto", tConto], ["immobile", "Immobile", tImmobile], ["asta", "Asta", tAsta], ["appunti", "Appunti", tAppunti]];
+const TABS = [["sintesi", "Sintesi", tSintesi], ["conto", "Conto", tConto], ["vendita", "Rivendita", tVendita], ["immobile", "Immobile", tImmobile], ["asta", "Asta", tAsta], ["appunti", "Appunti", tAppunti]];
 function scheda(su) {
   const d = BYK[SEL], el = $("#scheda"); if (!d) return;
   const v = V(d), e = eff(d), f = fascia(d, v), sc = $("#sc"), y = sc ? sc.scrollTop : 0, i = LIST.indexOf(d);
@@ -439,17 +504,30 @@ const AZ = {
   sf: (d, v) => { save(d.k, {sf: v}); aggiorna(d.k); scheda(); toast(v ? `Stato «${v}»: ora ${Math.round(V(d).p)} punti` : "Tornato allo stato stimato"); },
   vf: d => { save(d.k, {vf: !vfDi(d)}); aggiorna(d.k); scheda(); toast(vfDi(d) ? `Verificato: ora ${Math.round(V(d).p)} punti` : "Limite rimesso"); },
   pmdel: d => { save(d.k, {pm: 0}); aggiorna(d.k); scheda(); toast("Tornato alla stima automatica"); },
+  cpx: (d, v) => { const c = [...cpDi(d)]; c.splice(+v, 1); save(d.k, {cp: c}); aggiorna(d.k); scheda(); },
+  cpdel: d => { const c = cpDi(d); save(d.k, {cp: []}); aggiorna(d.k); scheda(); toast("Tolte: torni alla stima automatica", () => { save(d.k, {cp: c}); aggiorna(d.k); if (SEL === d.k) scheda(); }); },
   vai: (d, v) => { OFFERTA = +v; $("#cur").value = v; esito(d, +v); },
   foto: (d, v) => foto(d, +v), ics: d => scaricaIcs([d], `asta_${d.com}_${d.id}.ics`), lav: () => scenario(!LAV),
   vic: (d, k) => apri(k), mappa: d => { chiudi(); setTimeout(() => { pannello("map"); mappaPronta(); map.setView([d.lat, d.lon], 14, {animate: false}); markers[d.k]?.openTooltip(); }, 60); }
 };
 $("#scheda").addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (b && BYK[SEL]) AZ[b.dataset.a](BYK[SEL], b.dataset.v); });
-$("#scheda").addEventListener("submit", ev => { ev.preventDefault(); const v = Math.round(+ev.target.querySelector("input").value), d = BYK[SEL];
+$("#scheda").addEventListener("submit", ev => { ev.preventDefault();
+  if (ev.target.dataset.f === "cp") {
+    const d = BYK[SEL], t = ev.submitter.value, L = Prezzi.leggi(ev.target.t.value).lista, gia = new Set(cpDi(d).map(x => x.p + "|" + x.mq)), n = L.filter(x => !gia.has(x.p + "|" + x.mq)).map(x => ({t, ...x})), prima = V(d);
+    if (!n.length) return toast("Le hai già aggiunte");
+    save(d.k, {cp: [...cpDi(d), ...n].slice(-80), pm: 0}); aggiorna(d.k); scheda(); const o = V(d);
+    return toast(`${n.length} ${t === "v" ? "vendite" : "annunci"}: il valore passa da ${keur(prima.valore)} a ${keur(o.valore)}, ora ${Math.round(o.p)} punti`);
+  }
+  const v = Math.round(+ev.target.querySelector("input").value), d = BYK[SEL];
   if (!(v >= 200 && v <= 20000)) return toast("Scrivi un prezzo al metro tra 200 e 20.000 €");
   const prima = V(d).p; save(d.k, {pm: v}); aggiorna(d.k); scheda(); toast(`Con ${num(v)} €/mq passa da ${Math.round(prima)} a ${Math.round(V(d).p)} punti`); });
 let ntm = null;
 $("#scheda").addEventListener("input", ev => { const t = ev.target, k = SEL;
-  if (t.id === "cur") { OFFERTA = Math.max(BYK[k].om, Math.round(t.value / 100) * 100); esito(BYK[k], OFFERTA); } else if (t.id === "note") { clearTimeout(ntm); ntm = setTimeout(() => save(k, {note: t.value}), 300); } });
+  if (t.id === "cur") { OFFERTA = Math.max(BYK[k].om, Math.round(t.value / 100) * 100); esito(BYK[k], OFFERTA); } else if (t.name === "t" && t.form) {
+    const r = Prezzi.leggi(t.value), L = r.lista, e = L.map(x => x.p / x.mq).sort((a, b) => a - b), f = t.form;
+    f.querySelector(".letti").textContent = L.length ? `Trovate ${L.length} case, da ${num(e[0])} a ${num(e[e.length - 1])} €/mq.${r.saltati ? ` ${r.saltati} saltate perché senza metri quadri.` : ""} Che prezzi sono?` : t.value.trim() ? "Non trovo un prezzo con i suoi metri quadri." : "";
+    f.querySelectorAll("button").forEach(b => b.disabled = !L.length);
+  } else if (t.id === "note") { clearTimeout(ntm); ntm = setTimeout(() => save(k, {note: t.value}), 300); } });
 $("#scheda").addEventListener("change", ev => { const i = ev.target.dataset.ck; if (i === undefined) return;
   const s = new Set(eff(BYK[SEL]).ck); ev.target.checked ? s.add(+i) : s.delete(+i); save(SEL, {ck: [...s].sort((a, b) => a - b)}); ev.target.closest(".sez").querySelector("h3 small").textContent = `${s.size} di ${CK.length}`; });
 $("#list").addEventListener("click", ev => { if (ev.target.closest("[data-azz]")) return azzera(); const r = ev.target.closest(".riga"); if (!r) return; ev.target.closest('[data-a="fav"]') ? AZ.fav(BYK[r.dataset.k]) : apri(r.dataset.k); });
@@ -553,22 +631,30 @@ $("#filtri").addEventListener("click", ev => { const b = ev.target.closest("butt
   if (b.dataset.q) Q.has(b.dataset.q) ? Q.delete(b.dataset.q) : Q.add(b.dataset.q); else if (b.dataset.o) F[b.dataset.o] = F[b.dataset.o] === b.dataset.v ? "" : b.dataset.v; else if (b.dataset.omi !== undefined) F.omi = !F.omi; else if (b.dataset.azz !== undefined) { azzera(); return foglioFiltri(); }
   const y = $("#filtri").scrollTop; filtra(); foglioFiltri(); $("#filtri").scrollTop = y; });
 $("#filtri").addEventListener("change", ev => { const k = ev.target.dataset.k; if (!k) return; F[k] = ev.target.value; if (k === "reg") delete F.prov; filtra(); foglioFiltri(); });
+function collaudo() {   // errori misurati dalla run (collaudo.py) su prezzi che il calcolo non aveva visto
+  const c = COL, p = x => Math.round(100 * x) + "%"; if (!c.vendite && !c.periti) return "";
+  const b = (n, e, o, t) => `<div class="mis"><b>${n}</b><span class="lin"><i style="width:${p(e * 1.6)}"></i></span><em>${p(e)}</em><span class="lin o"><i style="width:${p(o * 1.6)}"></i></span><em>${p(o)}</em><small>${t}</small></div>`;
+  return `<fieldset><legend>Quanto è affidabile</legend><p class="nota">Errore medio dei nostri prezzi (arancio) e delle quotazioni OMI da sole (grigio), su case che il calcolo non aveva visto.</p>
+  ${c.vendite ? b("Vendite vere", c.vendite.errore_medio, c.vendite.omi_errore, `${c.vendite.vendite} atti di vendita citati in ${c.vendite.lotti} perizie. Le case si sono vendute in mediana al ${p(c.vendite.rapporto)} della nostra stima.`) : ""}
+  ${c.periti ? b("Periti dei tribunali", c.periti.errore, c.periti.omi, `${c.periti.n} tabelle di stima.`) : ""}
+  ${c.forbice ? `<p class="nota">Forbice del valore: il perito ci cade dentro ${Math.round(100 * c.forbice.dentro)} volte su 100, ne aspettavamo 68.</p>` : ""}${c.aste ? `<p class="nota">All'asta: ${c.aste.n} case citate dai periti sono state aggiudicate in mediana al ${p(c.aste.mediana)} della stima.</p>` : ""}</fieldset>`;
+}
 function foglioMenu() {
   const v = Object.values(S), n = f => v.filter(f).length, t = document.documentElement.dataset.tema;
   $("#menu").innerHTML = `<div class="fh"><h2>Menu</h2><button class="btn ic" data-x aria-label="Chiudi">✕</button></div>
   <fieldset><legend>Tema</legend><div class="temi">${TEMI.map(([k, nome, c]) => `<button data-tema-k="${k}" aria-pressed="${k === t}"><i>${c.map(x => `<b style="background:${x}"></b>`).join("")}</i>${nome}</button>`).join("")}</div></fieldset>
-  <fieldset><legend>Le tue scelte</legend><p class="nota">Su questo dispositivo: ${n(x => x.fav)} preferiti, ${n(x => x.visto)} visti, ${n(x => x.st === "scartato")} scartati, ${n(x => x.note)} con note, ${n(x => x.pm)} prezzi verificati. Copia il backup nella cartella AsteScout del PC per portarle nella classifica e nell'Excel.</p>
+  <fieldset><legend>Le tue scelte</legend><p class="nota">Su questo dispositivo: ${n(x => x.fav)} preferiti, ${n(x => x.visto)} visti, ${n(x => x.st === "scartato")} scartati, ${n(x => x.note)} con note, ${n(x => x.pm || (x.cp || []).length)} prezzi verificati. Copia il backup nella cartella AsteScout del PC per portarle nella classifica e nell'Excel.</p>
   <div class="lks"><button class="btn" data-exp>Salva backup</button><label class="btn">Ripristina backup<input type="file" id="imp" accept="application/json,.json" hidden></label></div></fieldset>
   <fieldset><legend>Come leggere i numeri</legend><dl class="aiuto"><dt>Punteggio</dt><dd>Da 65 in su è un'occasione, da 50 interessante, da 35 al limite. Pesa soprattutto la probabilità di guadagnare almeno il 20% netto.</dd><dt>Vale</dt><dd>Mette insieme i prezzi OMI di zona e la stima del perito. Il valore vero sta nella forbice circa 2 volte su 3.</dd><dt>Spendi in tutto</dt><dd>Prezzo d'asta probabile, imposte, spese, arretrati, IMU, condominio e utenze fino alla rivendita. Lavori solo se scegli «Con lavori».</dd><dt>Offri al massimo</dt><dd>Oltre quella cifra il guadagno scende sotto il 20%, contando un valore prudente.</dd><dt>Da verificare</dt><dd>Lotti che diventano un'occasione se i controlli vanno bene: gli annunci confermano i prezzi OMI, o il problema segnalato in perizia si risolve. Con un punto dubbio aperto il punteggio non supera 64.</dd></dl><p class="nota">Stime automatiche, non consulenza: prima di offrire leggi perizia e avviso.</p></fieldset>
-  <p class="nota">Dati del ${esc(AGG)}. <button class="lk" data-ricarica>Cerca dati nuovi</button></p>`;
+  ${collaudo()}<p class="nota">Dati del ${esc(AGG)}. <button class="lk" data-ricarica>Cerca dati nuovi</button></p>`;
 }
 $("#menuBtn").onclick = () => { foglioMenu(); $("#menu").showModal(); };
 $("#menu").addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return;
   if (b.dataset.temaK) { tema(b.dataset.temaK); foglioMenu(); } else if (b.dataset.exp !== undefined) backup(); else if (b.dataset.ricarica !== undefined) location.reload(); });
 function backup() {
   const lotti = {}, o = new Date();
-  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto || l.sf !== undefined || l.pm !== undefined || l.vf !== undefined || (l.ck || []).length))
-    lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...(l.vf !== undefined ? {vf: l.vf} : {}), ...((l.ck || []).length ? {ck: l.ck} : {}), ts: l.ts}; }
+  for (const d of D) { const l = S[d.k]; if (l && (l.fav !== undefined || l.st !== undefined || l.note || l.visto || l.sf !== undefined || l.pm !== undefined || (l.cp || []).length || l.vf !== undefined || (l.ck || []).length))
+    lotti[d.k] = {id: d.id, comune: d.com, fav: !!l.fav, stato: l.st || "", note: l.note || "", visto: !!l.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...((l.cp || []).length ? {cp: l.cp, pmc: Math.round((BYK[d.k] && mieiPrezzi(BYK[d.k]) || {}).pm || 0) || undefined} : {}), ...(l.vf !== undefined ? {vf: l.vf} : {}), ...((l.ck || []).length ? {ck: l.ck} : {}), ts: l.ts}; }
   scarica(JSON.stringify({versione: 1, esportato: o.toISOString(), lotti}, null, 1), "application/json", `decisioni_tablet_${o.getFullYear()}-${String(o.getMonth() + 1).padStart(2, "0")}-${String(o.getDate()).padStart(2, "0")}.json`);
   toast(`Backup di ${Object.keys(lotti).length} lotti salvato nei Download`);
 }
@@ -577,7 +663,7 @@ $("#menu").addEventListener("change", async ev => { if (ev.target.id !== "imp") 
     const j = JSON.parse(await ev.target.files[0].text()); let n = 0;
     for (const [k, l] of Object.entries(j.lotti || {})) {
       const c = S[k] || {}; if (c.ts && l.ts && c.ts > l.ts) continue;   // vince la modifica piu' recente
-      S[k] = {...c, fav: !!l.fav, st: l.stato || undefined, note: l.note || c.note, visto: l.visto || c.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...(l.vf !== undefined ? {vf: l.vf} : {}), ...(l.ck ? {ck: l.ck} : {}), ts: l.ts || c.ts}; n++;
+      S[k] = {...c, fav: !!l.fav, st: l.stato || undefined, note: l.note || c.note, visto: l.visto || c.visto, ...(l.sf !== undefined ? {sf: l.sf} : {}), ...(l.pm !== undefined ? {pm: l.pm} : {}), ...(l.cp ? {cp: l.cp} : {}), ...(l.vf !== undefined ? {vf: l.vf} : {}), ...(l.ck ? {ck: l.ck} : {}), ts: l.ts || c.ts}; n++;
     }
     LS.set("as-stato", S); D.forEach(d => d._vk = null); render(); foglioMenu(); toast(`${n} lotti ripristinati`);
   } catch (e) { toast("Questo file non è un backup valido"); } });
@@ -598,8 +684,8 @@ async function avvia() {
   creaMappa(); tema(LS.get("as-tema2", "ardesia"));
   let j = window.DATI;
   if (!j) try { j = await (await fetch("dati.json", {cache: "no-store"})).json(); } catch (e) { $("#agg").textContent = ""; $("#list").innerHTML = '<div class="vuoto"><p>Non riesco a caricare i dati. Apri l\'app una volta con internet: poi funziona anche senza.</p></div>'; return; }
-  if ((j.mod || 1) < 5) { $("#list").innerHTML = '<div class="vuoto"><p>I dati sono della versione precedente: si aggiornano con la prossima run del PC.</p></div>'; return; }
-  D = j.lotti; AGG = j.agg; NB = j.nb || 40; PAR = j.par;
+  if ((j.mod || 1) < 6) { $("#list").innerHTML = '<div class="vuoto"><p>I dati sono della versione precedente: si aggiornano con la prossima run del PC.</p></div>'; return; }
+  D = j.lotti; COL = j.col || {}; AGG = j.agg; NB = j.nb || 40; PAR = j.par;
   for (const d of D) { BYK[d.k] = d; d.com = d.com || "Comune da verificare"; d.prov = d.prov || ""; d.occ = d.occ || "n.d."; }
   CMP = CMP.filter(k => BYK[k]);
   const m = /(\d+)\/(\d+)\/(\d+) (\d+):(\d+)/.exec(AGG), eta = m ? Math.floor((Date.now() - new Date(m[3], m[2] - 1, m[1], m[4], m[5])) / 864e5) : 0;
@@ -617,8 +703,8 @@ async function avvia() {
   // riparti dal lotto aperto (Android puo' aver chiuso la pagina) o da quello nel link
   const id = +location.hash.slice(1), h = id && D.find(d => d.id === id), k = h ? h.k : sessionStorage.getItem("as-sel");
   if (k && BYK[k]) { history.replaceState(null, "", location.pathname + location.search); apri(k); }
-  if (!window.DATI && LS.get("as-det-agg", "") !== AGG + "|5") setTimeout(async () => {   // scarica le schede in sottofondo: cosi' ci sono anche offline
-    for (let b = 0; b < NB && navigator.onLine; b++) { try { await fetch(`det/${b}.json`); } catch (e) { return; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG + "|5"); } }, 6000);
+  if (!window.DATI && LS.get("as-det-agg", "") !== AGG + "|6") setTimeout(async () => {   // scarica le schede in sottofondo: cosi' ci sono anche offline
+    for (let b = 0; b < NB && navigator.onLine; b++) { try { await fetch(`det/${b}.json`); } catch (e) { return; } await new Promise(r => setTimeout(r, 400)); if (b === NB - 1) LS.set("as-det-agg", AGG + "|6"); } }, 6000);
 }
 addEventListener("resize", () => { clearTimeout(qtm); qtm = setTimeout(mappaPronta, 150); });
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {   // versione nuova dell'app: ricarica una volta da sola
